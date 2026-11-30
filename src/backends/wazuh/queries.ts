@@ -31,6 +31,8 @@ const VULN_SOURCE = [
   'vulnerability.under_evaluation',
 ];
 
+const VULN_LONG = ['vulnerability.description', 'vulnerability.reference'];
+
 const ALERT_SOURCE = [
   'timestamp',
   'agent.id',
@@ -48,6 +50,15 @@ const ALERT_SOURCE = [
   'syscheck.path',
   'syscheck.event',
 ];
+
+/** The indexer refuses from + size beyond index.max_result_window (10 000 by default). */
+const MAX_WINDOW = 10_000;
+
+function pageFrom(offset: number | undefined, limit: number): number {
+  const from = offset ?? 0;
+  if (from + limit > MAX_WINDOW) throw new BackendError(`offset + limit can be at most ${MAX_WINDOW}; narrow the filters instead`);
+  return from;
+}
 
 export interface ListAgentsInput {
   status?: (typeof AGENT_STATUS)[number];
@@ -88,22 +99,33 @@ export interface AgentVulnInput {
   severity?: Severity[];
   package?: string;
   cve?: string;
+  /** Leave out description and reference, the long fields. */
+  brief?: boolean;
   limit: number;
+  offset?: number;
 }
 
 export async function agentVulnerabilities(client: WazuhClient, a: AgentVulnInput) {
   const id = normaliseAgentId(a.agent_id);
+  const from = pageFrom(a.offset, a.limit);
   const base = [{ term: { 'agent.id': id } }];
   const filter: unknown[] = [...base];
   if (a.severity?.length) filter.push({ terms: { 'vulnerability.severity': a.severity } });
   if (a.package) filter.push({ term: { 'package.name': a.package } });
   if (a.cve) filter.push({ term: { 'vulnerability.id': a.cve.toUpperCase() } });
   const r = await client.search<SearchResponse>(client.cfg.vulnerabilitiesIndex, {
+    from,
     size: a.limit,
     track_total_hits: true,
-    _source: VULN_SOURCE,
+    _source: a.brief ? VULN_SOURCE.filter((f) => !VULN_LONG.includes(f)) : VULN_SOURCE,
     query: { bool: { filter } },
-    sort: [{ 'vulnerability.score.base': { order: 'desc', missing: '_last' } }],
+    // The tie-breakers keep the order fixed between pages.
+    sort: [
+      { 'vulnerability.score.base': { order: 'desc', missing: '_last' } },
+      { 'vulnerability.id': 'asc' },
+      { 'package.name': 'asc' },
+      { 'package.version': 'asc' },
+    ],
     // Severity breakdown for the whole agent, independent of the filters above.
     aggs: {
       all: {
@@ -123,6 +145,7 @@ export async function agentVulnerabilities(client: WazuhClient, a: AgentVulnInpu
     agent_id: id,
     severity_counts: Object.fromEntries((agg ?? []).map((b) => [b.key, b.doc_count])) as Record<string, number>,
     matching: totalHits(r),
+    offset: from,
     returned: r.hits.hits.length,
     vulnerabilities: r.hits.hits.map((h) => h._source),
   };
@@ -363,6 +386,7 @@ export interface SearchAlertsInput {
   rule_id?: string;
   rule_group?: string;
   limit: number;
+  offset?: number;
 }
 
 /**
@@ -387,10 +411,12 @@ export async function searchAlerts(client: WazuhClient, a: SearchAlertsInput) {
   if (a.rule_id) filter.push({ term: { 'rule.id': a.rule_id } });
   if (a.rule_group) filter.push({ term: { 'rule.groups': a.rule_group } });
   if (a.query) checkAlertQuery(a.query);
+  const from = pageFrom(a.offset, a.limit);
   const must = a.query
     ? [{ query_string: { query: a.query, default_operator: 'AND', allow_leading_wildcard: false, lenient: true, analyze_wildcard: false, max_determinized_states: 1000 } }]
     : [];
   const r = await client.search<SearchResponse & { timed_out?: boolean }>(client.cfg.alertsIndex, {
+    from,
     size: a.limit,
     timeout: '15s',
     track_total_hits: true,
@@ -403,6 +429,7 @@ export async function searchAlerts(client: WazuhClient, a: SearchAlertsInput) {
     // Never let a search cut short look like a complete (or empty) answer.
     ...(r.timed_out ? { incomplete: 'The search timed out after 15 s; these are partial results. Narrow the time range or the query.' } : {}),
     matching: totalHits(r),
+    offset: from,
     returned: r.hits.hits.length,
     by_level: buckets(r, 'by_level'),
     alerts: r.hits.hits.map((h) => ({ id: h._id, ...h._source })),
@@ -538,9 +565,11 @@ export interface FimEventsInput {
   since: string;
   until?: string;
   limit: number;
+  offset?: number;
 }
 
 export async function fimEvents(client: WazuhClient, a: FimEventsInput) {
+  const from = pageFrom(a.offset, a.limit);
   const range: Record<string, string> = { gte: parseTime(a.since) };
   if (a.until) range.lte = parseTime(a.until);
   const filter: unknown[] = [{ range: { timestamp: range } }, { term: { 'rule.groups': 'syscheck' } }];
@@ -552,6 +581,7 @@ export async function fimEvents(client: WazuhClient, a: FimEventsInput) {
     filter.push(p.endsWith('*') ? { prefix: { 'syscheck.path': p.slice(0, -1) } } : { term: { 'syscheck.path': p } });
   }
   const r = await client.search<SearchResponse>(client.cfg.alertsIndex, {
+    from,
     size: a.limit,
     track_total_hits: true,
     _source: FIM_SOURCE,
@@ -565,6 +595,7 @@ export async function fimEvents(client: WazuhClient, a: FimEventsInput) {
   });
   return {
     matching: totalHits(r),
+    offset: from,
     returned: r.hits.hits.length,
     by_event: buckets(r, 'by_event'),
     by_agent: buckets(r, 'by_agent'),

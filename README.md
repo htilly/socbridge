@@ -570,7 +570,7 @@ Tools:
 |------|---------|
 | `wazuh_list_agents` | Agents with status, OS, version, groups; filter by status, group, platform, text. |
 | `wazuh_get_agent` | Full details for one agent. |
-| `wazuh_agent_vulnerabilities` | Vulnerabilities on one agent, highest CVSS first, with severity counts. Filter by severity, package, CVE. |
+| `wazuh_agent_vulnerabilities` | Vulnerabilities on one agent, highest CVSS first, with severity counts. Filter by severity, package, CVE; page with `offset`, or `brief` for a compact list. |
 | `wazuh_vulnerability_overview` | Fleet-wide counts by severity, top affected agents and most common CVEs. |
 | `wazuh_vulnerability_trend` | New and resolved findings per day and per agent over the last N days (from hourly snapshots of the open findings; before the first snapshot from vulnerability detector alerts, Wazuh 4.8+, which miss feed updates), plus how many are open now. A CVE that is closed and reopened by a package upgrade counts as re-detected, not as new and resolved. |
 | `wazuh_attack_trend` | Attacks over time (a preset from 24h to 3y, or any range up to five years) per category: failed SSH, SMTP, IMAP/POP3 and FTP logins, web attacks, scans, and any other service found in the alerts (by Wazuh rule group), with attempts, distinct source IPs, how many Wazuh flagged as brute force and the preceding period. Also on the *Attack trend* page. |
