@@ -16,6 +16,36 @@ export function jsonResult(value: unknown): CallToolResult {
 }
 
 /**
+ * A page of a list, cut to what fits in MAX_CHARS. Rows that do not fit are left
+ * for the next call instead of being truncated mid-document: `returned` says how
+ * many rows are here and `next_offset` where to continue (absent on the last page).
+ */
+export function pagedResult<K extends string>(
+  value: { matching: number; offset: number } & Record<K, unknown[]> & Record<string, unknown>,
+  key: K,
+): CallToolResult {
+  const rows = value[key];
+  const page = (n: number) => {
+    const next = value.offset + n;
+    return JSON.stringify({ ...value, returned: n, ...(next < value.matching ? { next_offset: next } : {}), [key]: rows.slice(0, n) }, null, 2);
+  };
+  let text = page(rows.length);
+  if (text.length > MAX_CHARS && rows.length > 1) {
+    // Largest number of rows that fits; one row is always returned so paging moves on.
+    let lo = 1;
+    let hi = rows.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (page(mid).length <= MAX_CHARS) lo = mid;
+      else hi = mid - 1;
+    }
+    text = page(lo);
+  }
+  if (text.length > MAX_CHARS) text = text.slice(0, MAX_CHARS) + `\n… [truncated ${text.length - MAX_CHARS} characters]`;
+  return { content: [{ type: 'text', text }] };
+}
+
+/**
  * Re-caps a tool result that came from elsewhere (Graylog's MCP server): text
  * only, same size limit as our own tools. Images and other content types are
  * replaced by a note rather than forwarded.

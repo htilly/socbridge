@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { errMessage } from '../../log.js';
-import { jsonResult } from '../result.js';
+import { jsonResult, pagedResult } from '../result.js';
 import { defineBackend, toolsFor } from '../types.js';
 import { attackRangeShape } from '../attack-window.js';
 import { attackDetails, attackTrend, isAttackCategory, parseMapTargets } from './attacks.js';
@@ -201,15 +201,18 @@ const tools = [
     available: needsIndexer,
     title: 'Vulnerabilities on a Wazuh agent',
     description:
-      'Vulnerabilities currently detected on one agent (Wazuh vulnerability detection state), highest CVSS first, with per-severity counts. Filter by severity, package or CVE.',
+      'Vulnerabilities currently detected on one agent (Wazuh vulnerability detection state), highest CVSS first, with per-severity counts. Filter by severity, package or CVE. ' +
+      'Paged: a page holds at most limit rows and fewer when they are long, so read returned and call again with offset = next_offset until next_offset is absent. brief=true drops description and reference, which fits several hundred rows in one page.',
     inputSchema: {
       agent_id: z.string().describe('Agent ID, e.g. "001"'),
       severity: z.array(z.enum(SEVERITIES)).optional().describe('Only these severities'),
       package: z.string().max(128).optional().describe('Exact package name'),
       cve: z.string().max(64).optional().describe('Exact vulnerability ID, e.g. CVE-2024-3094'),
+      brief: z.boolean().default(false).describe('Leave out description and reference (the long fields) to list many findings at once'),
       limit: z.number().int().min(1).max(500).default(50),
+      offset: z.number().int().min(0).max(9999).default(0).describe('Rows to skip; pass next_offset from the previous call to get the next page'),
     },
-    run: async (client, a) => jsonResult(await agentVulnerabilities(client, a)),
+    run: async (client, a) => pagedResult(await agentVulnerabilities(client, a), 'vulnerabilities'),
   }),
 
   t.read({
@@ -274,7 +277,8 @@ const tools = [
     available: needsIndexer,
     title: 'Search Wazuh alerts',
     description:
-      'Search Wazuh alerts, newest first. Combine a time window with filters on rule level, agent, rule ID or rule group, and an optional Lucene query (e.g. "rule.groups:authentication_failed AND data.srcip:10.*").',
+      'Search Wazuh alerts, newest first. Combine a time window with filters on rule level, agent, rule ID or rule group, and an optional Lucene query (e.g. "rule.groups:authentication_failed AND data.srcip:10.*"). ' +
+      'Paged: call again with offset = next_offset until next_offset is absent; set until to a fixed time so new alerts do not shift the pages.',
     inputSchema: {
       query: z.string().max(1000).optional().describe('Lucene query string'),
       since: z.string().default('24h').describe('Start of window: relative (15m, 24h, 7d) or ISO-8601'),
@@ -284,8 +288,9 @@ const tools = [
       rule_id: z.string().max(16).optional(),
       rule_group: z.string().max(64).optional().describe('e.g. sshd, authentication_failed, syscheck'),
       limit: z.number().int().min(1).max(500).default(50),
+      offset: z.number().int().min(0).max(9999).default(0).describe('Rows to skip; pass next_offset from the previous call to get the next page'),
     },
-    run: async (client, a) => jsonResult(await searchAlerts(client, a)),
+    run: async (client, a) => pagedResult(await searchAlerts(client, a), 'alerts'),
   }),
   t.read({
     name: 'wazuh_get_alert',
@@ -301,7 +306,8 @@ const tools = [
     available: needsIndexer,
     title: 'File integrity monitoring events',
     description:
-      'File and registry changes detected by Wazuh FIM (syscheck), newest first, with counts per event type, agent and path. Filter by agent, path (exact, or a prefix ending in *, e.g. /etc/*) and event type.',
+      'File and registry changes detected by Wazuh FIM (syscheck), newest first, with counts per event type, agent and path. Filter by agent, path (exact, or a prefix ending in *, e.g. /etc/*) and event type. ' +
+      'Paged: call again with offset = next_offset until next_offset is absent; set until to a fixed time so new events do not shift the pages.',
     inputSchema: {
       agent_id: z.string().optional(),
       path: z.string().max(1024).optional().describe('Exact path, or a prefix ending in * (e.g. /etc/ssh/*)'),
@@ -309,8 +315,9 @@ const tools = [
       since: z.string().default('24h').describe('Start of window: relative (15m, 24h, 7d) or ISO-8601'),
       until: z.string().optional().describe('End of window: relative or ISO-8601 (default now)'),
       limit: z.number().int().min(1).max(500).default(50),
+      offset: z.number().int().min(0).max(9999).default(0).describe('Rows to skip; pass next_offset from the previous call to get the next page'),
     },
-    run: async (client, a) => jsonResult(await fimEvents(client, a)),
+    run: async (client, a) => pagedResult(await fimEvents(client, a), 'events'),
   }),
 
   t.write({

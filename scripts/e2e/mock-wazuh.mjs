@@ -105,7 +105,7 @@ const srv = http.createServer((req, res) => { let body=''; req.on('data',c=>body
     if (q.aggs?.by_agent) aggs.by_agent = {buckets: terms(ds,'agent.id',q.aggs.by_agent.terms.size).map(b=>{const sub=ds.filter(d=>d.agent.id===b.key);return {...b,name:{buckets:terms(sub,'agent.name',1)},by_severity:{buckets:terms(sub,'vulnerability.severity',10)}}})};
     if (q.aggs?.all) { const base=q.aggs.all.aggs.agent.filter.bool.filter; aggs.all={agent:{by_severity:{buckets:terms(docs.filter(d=>match(d,base)),'vulnerability.severity',10)}}}; }
     const sorted = [...ds].sort((a,b)=>b.vulnerability.score.base-a.vulnerability.score.base);
-    return send(200,{hits:{total:{value:ds.length,relation:'eq'},hits:sorted.slice(0,q.size||0).map((d,i)=>({_id:'v'+i,_index:'i',_source:d}))},aggregations:aggs});
+    return send(200,{hits:{total:{value:ds.length,relation:'eq'},hits:sorted.slice(q.from||0,(q.from||0)+(q.size||0)).map((d,i)=>({_id:'v'+i,_index:'i',_source:d}))},aggregations:aggs});
   }
   if (u.pathname.endsWith('/_search') && body && JSON.parse(body).aggs?.by_agent?.aggs?.categories) return send(200, { hits: { total: { value: 0, relation: 'eq' }, hits: [] }, aggregations: { by_agent: { sum_other_doc_count: 0, buckets: [
     { key: '001', doc_count: 40, categories: { buckets: { web: { doc_count: 40, public: { doc_count: 38, ips: { value: 12 }, first: { value: Date.now() - 7200000 }, last: { value: Date.now() - 600000 }, rules: { buckets: [{ key: 'SQL injection attempt.', doc_count: 38 }] }, rule_cves: { buckets: [] }, latest: { hits: { hits: [{ _id: 'a1' }] } } } } } } }] } } });

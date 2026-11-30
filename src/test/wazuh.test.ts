@@ -8,7 +8,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { wazuh } from '../backends/wazuh/index.js';
 import { attackDetails, attackMap, attackTrend, isAttackCategory, parseMapTargets } from '../backends/wazuh/attacks.js';
-import { agentInventory, agentSca, fimEvents, fimFiles, getAlert, getRules, listDecoders, listGroups, scaChecks, vulnerabilityTrend } from '../backends/wazuh/queries.js';
+import { pagedResult } from '../backends/result.js';
+import { agentInventory, agentSca, agentVulnerabilities, fimEvents, fimFiles, getAlert, getRules, listDecoders, listGroups, scaChecks, vulnerabilityTrend } from '../backends/wazuh/queries.js';
 
 /** One mock answers both the manager API and the indexer, like the e2e mock. */
 const seen: { method: string; path: string; query: Record<string, string>; body?: Record<string, unknown> }[] = [];
@@ -209,6 +210,51 @@ function stub(answer: (body: any) => unknown) {
   return { client: client as never, bodies };
 }
 const NOW = Date.parse('2026-11-23T17:30:00Z');
+
+test('wazuh: agent vulnerabilities page with offset in a fixed order; brief drops the long fields', async () => {
+  const s = stub(() => ({ hits: { total: { value: 319, relation: 'eq' }, hits: [{ _source: { vulnerability: { id: 'CVE-2024-1' } } }] } }));
+  const client = Object.assign(s.client as object, { cfg: { vulnerabilitiesIndex: 'v-*' } }) as never;
+  const r = await agentVulnerabilities(client, { agent_id: '4', brief: true, limit: 100, offset: 200 });
+  const b = s.bodies[0];
+  assert.equal(b.from, 200);
+  assert.equal(b.size, 100);
+  assert.deepEqual(b.sort.slice(1), [{ 'vulnerability.id': 'asc' }, { 'package.name': 'asc' }, { 'package.version': 'asc' }]);
+  assert.ok(!b._source.includes('vulnerability.description') && !b._source.includes('vulnerability.reference'));
+  assert.ok(b._source.includes('vulnerability.id'));
+  assert.equal(r.offset, 200);
+  assert.equal(r.matching, 319);
+
+  await agentVulnerabilities(client, { agent_id: '4', limit: 50 });
+  assert.equal(s.bodies[1].from, 0);
+  assert.ok(s.bodies[1]._source.includes('vulnerability.description'));
+  await assert.rejects(agentVulnerabilities(client, { agent_id: '4', limit: 500, offset: 9900 }), /at most 10000/);
+});
+
+test('paged result: rows that do not fit are left for the next page, never cut', () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({ id: i, description: 'x'.repeat(2000) }));
+  const read = (offset: number) => {
+    const out = pagedResult({ matching: 100, offset, returned: 0, rows: rows.slice(offset) }, 'rows');
+    const text = (out.content[0] as { text: string }).text;
+    assert.ok(text.length <= 60_000);
+    return JSON.parse(text) as { returned: number; next_offset?: number; rows: { id: number }[] };
+  };
+  const ids: number[] = [];
+  let offset: number | undefined = 0;
+  let pages = 0;
+  while (offset !== undefined) {
+    const p = read(offset);
+    assert.equal(p.rows.length, p.returned);
+    ids.push(...p.rows.map((r) => r.id));
+    offset = p.next_offset;
+    pages++;
+  }
+  assert.deepEqual(ids, rows.map((r) => r.id));
+  assert.ok(pages > 1);
+
+  const small = JSON.parse((pagedResult({ matching: 2, offset: 0, rows: [1, 2] }, 'rows').content[0] as { text: string }).text);
+  assert.equal(small.returned, 2);
+  assert.equal(small.next_offset, undefined);
+});
 
 function trendStub(pages: [string, string, string, string, string, string | null, number?][][]) {
   let page = 0;
