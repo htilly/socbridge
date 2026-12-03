@@ -2538,6 +2538,10 @@
     var baseUrlRow = h('div', null, h('label', null, 'Base URL'), baseUrl, h('div', { class: 'help' }, 'The OpenAI-compatible API root, ending in /v1.'));
     var apiKey = h('input', { type: 'password', autocomplete: 'new-password' });
     var keyHelp = h('div', { class: 'help' });
+    var webAccess = h('input', { type: 'checkbox' });
+    var webRow = h('div', null,
+      h('label', { class: 'inline' }, webAccess, 'Web access'),
+      h('div', { class: 'help' }, 'Lets the assistant search the web and read public pages, such as an advisory a user links to. The lookups run at Anthropic, not from this server. Off by default: search queries leave for the search provider, and text planted in a log line could try to make the model put data into one.'));
     var out = h('div');
     var statusBox = h('span');
 
@@ -2549,6 +2553,7 @@
       renderModels();
       baseUrl.placeholder = (v && v.defaults.baseUrls[p]) || 'http://ollama:11434/v1';
       baseUrlRow.className = p === 'anthropic' ? 'hidden' : '';
+      webRow.className = v && (v.webAccessProviders || []).indexOf(p) >= 0 ? '' : 'hidden';
       var stored = v && v.keysSet.indexOf(p) >= 0;
       apiKey.value = '';
       apiKey.placeholder = stored ? '•••••••• (stored — leave empty to keep)' : (p === 'local' ? 'optional' : '');
@@ -2613,11 +2618,12 @@
       provider.value = view.provider;
       model.value = view.model;
       baseUrl.value = view.baseUrl;
+      webAccess.checked = !!view.webAccess;
       put(statusBox, badge(view));
       sync();
     }
     function collect(extra) {
-      return Object.assign({ enabled: enabled.checked, provider: provider.value, model: modelValue(), baseUrl: baseUrl.value.trim(), apiKey: apiKey.value.trim() }, extra || {});
+      return Object.assign({ enabled: enabled.checked, provider: provider.value, model: modelValue(), baseUrl: baseUrl.value.trim(), apiKey: apiKey.value.trim(), webAccess: webAccess.checked }, extra || {});
     }
     provider.addEventListener('change', function () {
       // A model name belongs to one provider; do not carry it over.
@@ -2661,6 +2667,7 @@
           h('label', null, 'Model'), h('div', { class: 'row tight' }, h('div', { class: 'grow' }, modelSelect), refreshModels), model, modelHelp,
           baseUrlRow,
           h('label', null, 'API key'), apiKey, keyHelp,
+          webRow,
           h('div', { class: 'row' }, save, test, clear), out);
         fill(view);
         loadModels();
@@ -2790,8 +2797,9 @@
 
   /** "wazuh_vulnerability_overview" → { backend: "wazuh", label: "Vulnerability overview" }. */
   function toolLabel(name) {
-    var m = /^(wazuh|trivy|defectdojo|graylog|socbridge)_(.*)$/.exec(name);
+    var m = /^(wazuh|trivy|defectdojo|graylog|socbridge|web)_(.*)$/.exec(name);
     var backend = m ? (m[1] === 'socbridge' ? 'SocBridge' : m[1]) : '';
+    if (m && m[1] === 'web') return { backend: 'web', label: m[2] === 'fetch' ? 'Read page' : 'Search' };
     var rest = (m ? m[2] : name).replace(/^mcp_/, '').replace(/_/g, ' ');
     return { backend: backend, label: rest.charAt(0).toUpperCase() + rest.slice(1) };
   }
@@ -2867,7 +2875,7 @@
         var examples = ['Which hosts have critical vulnerabilities?', 'Summarise the open findings in DefectDojo', 'What is CVE-2024-3094 and are we affected?', 'Any failed logins in Graylog the last 24 hours?'];
         put(log, h('div', { class: 'chat-empty' },
           h('p', { class: 'chat-empty-title' }, 'Ask about your security stack'),
-          h('p', { class: 'muted' }, 'The assistant looks things up with the same read-only tools MCP clients get, and shows each call as it runs.'),
+          h('p', { class: 'muted' }, 'The assistant looks things up with the same read-only tools MCP clients get, and shows each call as it runs.' + (webOn ? ' It can also search the web and read a public page you link to.' : '')),
           h('div', { class: 'suggestions' }, examples.map(function (q) {
             return h('button', { class: 'suggestion', onclick: function () { input.value = q; ask(); } }, q);
           }))));
@@ -2984,8 +2992,10 @@
       h('div', { class: 'composer-box' }, input, h('div', { class: 'composer-actions' }, send, stopBtn)),
       h('div', { class: 'composer-meta small muted' },
         h('span', null, 'Enter to send · Shift+Enter for a new line'), h('span', { class: 'grow' }), meta, reset));
+    var webOn = false;
+    var headNote = h('span', { class: 'muted small' }, 'Read-only · conversation is not saved · questions and the data they look up are sent to the configured AI provider');
     mount(h('div', { class: 'chat' },
-      h('div', { class: 'page-head' }, h('h1', null, 'Assistant'), h('span', { class: 'muted small' }, 'Read-only · conversation is not saved · questions and the data they look up are sent to the configured AI provider')),
+      h('div', { class: 'page-head' }, h('h1', null, 'Assistant'), headNote),
       log,
       composer));
     render();
@@ -2993,6 +3003,7 @@
     api('GET', '/chat/status').then(function (s) {
       meta.textContent = s.enabled ? s.model : '';
       meta.dataset.model = meta.textContent;
+      if (s.web) { webOn = true; headNote.textContent += ' · can search the web and read public pages'; render(); }
       if (!s.enabled) {
         send.disabled = true;
         input.disabled = true;

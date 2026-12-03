@@ -760,6 +760,18 @@ An admin picks the provider under **Admin → Server → Assistant**:
 | OpenAI | API key, model name | Chat completions API; base URL defaults to `https://api.openai.com/v1`. |
 | Local model | Base URL, model name | Any OpenAI-compatible server: Ollama (`http://ollama:11434/v1`), LM Studio, vLLM, llama.cpp. The model must support tool calling. Key optional. |
 
+**Web access** (Claude only, off by default) lets the assistant search the
+web and read public pages, for example an advisory a user pastes a link to.
+It uses Claude's own web search and web fetch tools, so the lookups run at
+Anthropic and never from the SocBridge host, with at most five searches and
+five page reads per question. Turning it on opens a way out for data that is
+otherwise closed: search queries go to the search provider, and text planted
+in a log line could try to talk the model into putting data in one. The
+system prompt forbids it and page fetches are limited to addresses already in
+the conversation, but leave it off if that risk is not acceptable. Web search
+must also be enabled for the organization in the Claude Console. OpenAI and
+local models have no web access.
+
 API keys are stored encrypted in the config, one per provider, and are
 write-only. **Test connection** checks the key and model without generating
 any tokens.
@@ -822,7 +834,8 @@ reason it can show.
   alert descriptions). The system prompt tells the model to treat them as
   data, the assistant only has read tools, and replies are rendered as text only: no
   HTML, links or images, so a prompt injection cannot make the browser fetch
-  anything. One request per user at a time, at most 12 model steps each.
+  anything. Web access for the assistant is a separate, opt-in setting (see
+  Assistant). One request per user at a time, at most 12 model steps each.
 
 ## Project layout
 

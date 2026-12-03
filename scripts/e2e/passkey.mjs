@@ -196,6 +196,17 @@ check('Claude chat runs the tool loop', ck === 'text,tool,tool_done,text,done' &
 const sa = (await (await fetch(LLM + '/last')).json()).anthropic;
 const turn2 = sa.messages;
 check('Claude request: key, fallbacks, tools, results in one user turn', sa.key === 'sk-ant-test' && sa.fallbacks === 'default' && /server-side-fallback/.test(sa.beta) && sa.toolNames.includes('wazuh_list_agents') && turn2.length === 3 && turn2[2].content[0].type === 'tool_result', JSON.stringify({ key: sa.key, beta: sa.beta, n: turn2.length }));
+check('web access is off by default', sa.toolTypes.length === 0 && r.data.ok === true && !sa.system.includes('web_search'), JSON.stringify(sa.toolTypes));
+r = await api('PUT', '/ai/settings', { enabled: true, provider: 'anthropic', model: '', baseUrl: '', webAccess: true });
+check('web access can be turned on for Claude', r.data.webAccess === true && r.data.webAccessProviders.join() === 'anthropic', JSON.stringify(r.data));
+r = await api('PUT', '/ai/settings', { enabled: true, provider: 'anthropic', model: '', baseUrl: '' });
+check('saving without the field keeps web access', r.data.webAccess === true, JSON.stringify(r.data));
+c = await chat([{ role: 'user', text: 'https://example.org/advisory' }]);
+const wk = c.events.map((e) => e.type).join(',');
+check('Claude chat fetches a page: paused turn resumes, cited text is one passage', wk === 'tool,tool_done,text,done' && c.events[0].name === 'web_fetch' && c.events[1].ok === true && c.events[2].text === 'The advisory says patch now.', wk + ' ' + c.text.slice(0, 300));
+const sw = (await (await fetch(LLM + '/last')).json()).anthropic;
+check('Claude request with web access: server tools, prompt, paused turn sent back as is', sw.toolTypes.join() === 'web_search_20260209,web_fetch_20260209' && sw.system.includes('web_search') && sw.toolNames.includes('wazuh_list_agents') && sw.messages.length === 2 && sw.messages[1].role === 'assistant', JSON.stringify({ t: sw.toolTypes, n: sw.messages.length }));
+r = await api('GET', '/chat/status'); check('chat status reports web access', r.data.web === true, JSON.stringify(r.data));
 
 // --- OAuth (Claude custom connector) ----------------------------------------
 {

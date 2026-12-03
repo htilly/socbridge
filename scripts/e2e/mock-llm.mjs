@@ -17,10 +17,18 @@ http.createServer((req, res) => {
     if (req.method === 'GET' && req.url.startsWith('/v1/models/')) return send(200, { type: 'model', id: req.url.slice(11), display_name: 'Mock Claude', created_at: '2026-01-01T00:00:00Z' });
     if (req.method === 'POST' && req.url.startsWith('/v1/messages')) {
       const body = JSON.parse(raw);
-      last.anthropic = { key: req.headers['x-api-key'] ?? req.headers.authorization?.replace(/^Bearer /, '') ?? null, beta: req.headers['anthropic-beta'] ?? null, fallbacks: body.fallbacks ?? null, toolNames: (body.tools ?? []).map((t) => t.name), system: body.system?.[0]?.text ?? '', messages: body.messages };
+      last.anthropic = { key: req.headers['x-api-key'] ?? req.headers.authorization?.replace(/^Bearer /, '') ?? null, beta: req.headers['anthropic-beta'] ?? null, fallbacks: body.fallbacks ?? null, toolNames: (body.tools ?? []).map((t) => t.name), toolTypes: (body.tools ?? []).map((t) => t.type).filter(Boolean), system: body.system?.[0]?.text ?? '', messages: body.messages };
       const lastMsg = body.messages[body.messages.length - 1];
       const result = Array.isArray(lastMsg.content) ? lastMsg.content.find((b) => b.type === 'tool_result') : null;
       const base = { id: 'msg_mock', type: 'message', role: 'assistant', model: body.model, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+      // Web access: a server-side fetch that pauses once, then an answer split into cited text blocks.
+      if ((body.tools ?? []).some((t) => t.name === 'web_fetch') && JSON.stringify(body.messages[0].content).includes('https://')) {
+        const use = { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_fetch', input: { url: 'https://example.org/advisory' } };
+        if (lastMsg.role !== 'assistant') return send(200, { ...base, stop_reason: 'pause_turn', content: [use] });
+        return send(200, { ...base, stop_reason: 'end_turn', content: [
+          { type: 'web_fetch_tool_result', tool_use_id: 'srvtoolu_1', content: { type: 'web_fetch_result', url: 'https://example.org/advisory', content: { type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'Advisory text' }, title: 'Advisory' } } },
+          { type: 'text', text: 'The advisory says ' }, { type: 'text', text: 'patch now.' }] });
+      }
       if (!result) return send(200, { ...base, stop_reason: 'tool_use', content: [{ type: 'text', text: 'Checking.' }, { type: 'tool_use', id: 'toolu_1', name: 'socbridge_backends', input: {} }] });
       const enabled = JSON.parse(result.content).filter((b) => b.enabled).map((b) => b.id);
       return send(200, { ...base, stop_reason: 'end_turn', content: [{ type: 'text', text: `Claude says enabled: ${enabled.join(', ')}` }] });

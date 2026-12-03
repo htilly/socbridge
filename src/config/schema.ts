@@ -183,6 +183,12 @@ export const ServerAiSchema = z.object({
    * anywhere else needs the key to be entered again.
    */
   keyUrls: z.object({ openai: z.string().optional(), local: z.string().optional() }).optional(),
+  /**
+   * Let the assistant search the web and read public pages. Claude only: the
+   * search and the fetch run on Anthropic's servers, never from this host.
+   * Off by default, because it is a way out for data (see DESIGN.md 11.3).
+   */
+  webAccess: z.boolean().optional(),
 });
 export type ServerAi = z.infer<typeof ServerAiSchema>;
 
