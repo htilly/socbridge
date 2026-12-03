@@ -152,7 +152,7 @@ export function apiRouter(ctx: AppContext): Router {
   r.get('/me', (_req, res) => {
     const u = res.locals.user as User | undefined;
     res.json({
-      ...(u ? { version: VERSION, buildSha: ctx.env.buildSha ?? null } : {}),
+      ...(u ? { version: VERSION, buildSha: ctx.env.buildSha ?? null, buildTime: ctx.env.buildTime ?? null } : {}),
       setupRequired: ctx.setupToken() !== null,
       publicUrl: ctx.env.origin,
       caAvailable: !!ctx.caCertPem,

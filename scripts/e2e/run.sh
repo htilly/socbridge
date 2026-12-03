@@ -19,7 +19,7 @@ const s = ConfigStore.forDataDir(process.env.DATA_DIR, Buffer.from(process.env.C
 await s.load();
 await s.mutate((d) => { d.backends.wazuh = { enabled: true, managerUrl: 'http://127.0.0.1:19200', managerUser: 'ro', managerPassword: 'x', indexerUrl: 'http://127.0.0.1:19200', indexerUser: 'ro', indexerPassword: 'x' }; d.backends.defectdojo = { enabled: true, url: 'http://127.0.0.1:19210', apiKey: 'dd-test-key', tlsVerify: true }; d.backends.trivy = { enabled: true, reportsDir: process.env.TRIVY_REPORTS }; d.backends.graylog = { enabled: true, url: 'http://127.0.0.1:19220', apiToken: 'gl-test-token', tlsVerify: true, mcpPassthrough: false }; d.backends.intel = { enabled: true, kevUrl: 'http://127.0.0.1:19230/kev.json', epssUrl: 'http://127.0.0.1:19230/epss.csv' }; });
 " > /dev/null
-ANTHROPIC_BASE_URL=http://127.0.0.1:19300 node dist/index.js > "$DATA/server.log" 2>&1 & SRV=$!
+BUILD_SHA=0123456789abcdef0123456789abcdef01234567 BUILD_TIME=2026-12-03T19:51:14+01:00 ANTHROPIC_BASE_URL=http://127.0.0.1:19300 node dist/index.js > "$DATA/server.log" 2>&1 & SRV=$!
 cleanup() {
   kill "$SRV" "$MOCK" "$LLM" "$DD" "$GL" "$FD" 2>/dev/null || true
   wait "$SRV" "$MOCK" "$LLM" "$DD" "$GL" "$FD" 2>/dev/null || true   # the server flushes its config on SIGTERM
