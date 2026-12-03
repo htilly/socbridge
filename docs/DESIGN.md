@@ -514,6 +514,19 @@ data anywhere. Model output is rendered in the browser as plain text with no
 automatic loading of images, links or HTML, so a crafted markdown image cannot
 leak conversation content to an attacker's server. Links are shown as text.
 
+*Exception, opt-in:* an administrator can turn on **Web access** for the
+Claude provider (`server.ai.webAccess`, default off). The model then gets
+Anthropic's server-side `web_search` and `web_fetch` tools. SocBridge itself
+still fetches nothing, so there is no SSRF surface, and `web_fetch` only opens
+URLs that already appear in the conversation, so the model cannot build a URL
+that carries data. What remains is the search query: injected text could steer
+the model into searching for a string taken from a tool result, which reaches
+the search provider, and a URL planted in a log line can be fetched as it
+stands. The system prompt forbids environment data in queries and URLs, uses
+are capped at five of each per question, every call is shown in the UI, and
+`assistant.ask` audit records say whether web access was on. This lowers the
+risk; it does not remove it, which is why the setting is off unless chosen.
+
 **Bounded blast radius.** The tool loop has hard limits on tool calls per
 turn and turns per conversation, results keep the 60 000-character cap, and
 the model only sees backends the user can read. Conversations do not share

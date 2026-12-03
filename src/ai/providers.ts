@@ -32,6 +32,8 @@ export interface ResolvedAi {
   model: string;
   apiKey?: string;
   baseUrl?: string;
+  /** Offer the provider's own web search and page fetch (Claude only). */
+  webAccess?: boolean;
 }
 
 export const DEFAULT_MODELS: Record<AiProvider, string> = {
@@ -65,6 +67,9 @@ export function storedKeyMayGoTo(s: ServerAi, provider: AiProvider, baseUrl: str
   return bound !== undefined && bound === target;
 }
 
+/** Web access uses tools that run on the provider's side; only the Claude API has them. */
+export const webAccessAvailable = (provider: AiProvider): boolean => provider === 'anthropic';
+
 export class AiConfigError extends Error {}
 
 /** Validate the saved settings into something a provider can run, or explain what is missing. */
@@ -79,7 +84,13 @@ export function resolveAi(s: ServerAi | undefined): ResolvedAi {
   if (apiKey && !storedKeyMayGoTo(s, s.provider, s.baseUrl)) {
     throw new AiConfigError('The stored API key was entered for a different base URL. Enter it again in the assistant settings.');
   }
-  return { provider: s.provider, model, apiKey, baseUrl: s.provider === 'anthropic' ? undefined : baseUrl };
+  return {
+    provider: s.provider,
+    model,
+    apiKey,
+    baseUrl: s.provider === 'anthropic' ? undefined : baseUrl,
+    webAccess: webAccessAvailable(s.provider) && !!s.webAccess,
+  };
 }
 
 const asInput = (v: unknown): Record<string, unknown> =>
@@ -92,14 +103,42 @@ const asInput = (v: unknown): Record<string, unknown> =>
 /** Models that accept server-side refusal fallbacks (`fallbacks: "default"`). */
 const FALLBACK_MODELS = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
 
+/** Searches and page fetches the model may make while answering one question. */
+const WEB_MAX_USES = 5;
+/** Older models only take the first versions of the web tools. */
+const BASIC_WEB_TOOLS = /^claude-(3|(opus|sonnet|haiku)-4-[0-5](?!\d))/;
+const WEB_TOOL_NAMES = ['web_search', 'web_fetch'];
+
+function webTools(model: string): Anthropic.Beta.BetaToolUnion[] {
+  const basic = BASIC_WEB_TOOLS.test(model);
+  return [
+    { type: basic ? 'web_search_20250305' : 'web_search_20260209', name: 'web_search', max_uses: WEB_MAX_USES },
+    { type: basic ? 'web_fetch_20250910' : 'web_fetch_20260209', name: 'web_fetch', max_uses: WEB_MAX_USES, max_content_tokens: 20_000 },
+  ];
+}
+
+/** A server tool's result block: it names the call it answers, and failures come back as an error object, not an exception. */
+function serverToolResult(block: unknown): { id: string; ok: boolean } | undefined {
+  const b = block as { type?: string; tool_use_id?: unknown; content?: unknown };
+  if (typeof b.type !== 'string' || !b.type.endsWith('_tool_result') || typeof b.tool_use_id !== 'string') return undefined;
+  const c = b.content as { type?: unknown; error_code?: unknown } | null;
+  const failed = !!c && !Array.isArray(c) && typeof c === 'object' && (c.error_code !== undefined || (typeof c.type === 'string' && c.type.endsWith('_error')));
+  return { id: b.tool_use_id, ok: !failed };
+}
+
 async function runAnthropic(ai: ResolvedAi, o: RunOptions): Promise<number> {
   const client = new Anthropic({ apiKey: ai.apiKey, maxRetries: 2 });
   const messages: Anthropic.Beta.BetaMessageParam[] = o.history.map((t) => ({ role: t.role, content: t.text }));
-  const tools: Anthropic.Beta.BetaTool[] = o.tools.map((t) => ({
-    name: t.name,
-    description: t.description,
-    input_schema: t.inputSchema as Anthropic.Beta.BetaTool.InputSchema,
-  }));
+  const tools: Anthropic.Beta.BetaToolUnion[] = o.tools
+    // A backend tool must not shadow (or be shadowed by) a web tool of the same name.
+    .filter((t) => !(ai.webAccess && WEB_TOOL_NAMES.includes(t.name)))
+    .map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.inputSchema as Anthropic.Beta.BetaTool.InputSchema,
+    }));
+  if (ai.webAccess) tools.push(...webTools(ai.model));
+  const serverToolNames = new Map<string, string>();
   const fallback = FALLBACK_MODELS.has(ai.model);
 
   let step = 0;
@@ -119,9 +158,30 @@ async function runAnthropic(ai: ResolvedAi, o: RunOptions): Promise<number> {
     // Keep the full content (thinking blocks included) for the next request.
     messages.push({ role: 'assistant', content: resp.content });
 
+    // Cited answers arrive as several adjacent text blocks that form one passage; show them as one.
+    let text = '';
+    const flush = () => {
+      if (text.trim()) o.emit({ type: 'text', text });
+      text = '';
+    };
     for (const block of resp.content) {
-      if (block.type === 'text' && block.text.trim()) o.emit({ type: 'text', text: block.text });
+      if (block.type === 'text') {
+        text += block.text;
+        continue;
+      }
+      if (block.type === 'server_tool_use') {
+        flush();
+        serverToolNames.set(block.id, block.name);
+        o.emit({ type: 'tool', id: block.id, name: block.name, input: block.input });
+        continue;
+      }
+      const done = serverToolResult(block);
+      if (done) {
+        flush();
+        o.emit({ type: 'tool_done', id: done.id, name: serverToolNames.get(done.id) ?? '', ok: done.ok });
+      }
     }
+    flush();
     if (resp.stop_reason === 'refusal') {
       o.emit({ type: 'notice', text: 'The model declined to answer this request.' });
       break;
@@ -130,6 +190,8 @@ async function runAnthropic(ai: ResolvedAi, o: RunOptions): Promise<number> {
       o.emit({ type: 'notice', text: 'The answer was cut off at the output limit.' });
       break;
     }
+    // A long run of web lookups pauses; sending the turn back as it is lets the server carry on.
+    if (resp.stop_reason === 'pause_turn') continue;
     if (resp.stop_reason !== 'tool_use') break;
 
     const uses = resp.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
