@@ -21,6 +21,14 @@ http.createServer((req, res) => {
       const lastMsg = body.messages[body.messages.length - 1];
       const result = Array.isArray(lastMsg.content) ? lastMsg.content.find((b) => b.type === 'tool_result') : null;
       const base = { id: 'msg_mock', type: 'message', role: 'assistant', model: body.model, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+      // Connection test with web access on: one search, answered in the same response.
+      if ((body.tools ?? []).length === 1 && body.tools[0].name === 'web_search') {
+        last.anthropic.webTest = body.tools[0];
+        return send(200, { ...base, stop_reason: 'end_turn', content: [
+          { type: 'server_tool_use', id: 'srvtoolu_t', name: 'web_search', input: { query: 'CISA KEV' } },
+          { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_t', content: process.env.MOCK_WEB_SEARCH_ERROR ? { type: 'web_search_tool_result_error', error_code: 'unavailable' } : [{ type: 'web_search_result', url: 'https://www.cisa.gov/kev', title: 'KEV', encrypted_content: 'x', page_age: null }] },
+          { type: 'text', text: 'KEV' }] });
+      }
       // Web access: a server-side fetch that pauses once, then an answer split into cited text blocks.
       if ((body.tools ?? []).some((t) => t.name === 'web_fetch') && JSON.stringify(body.messages[0].content).includes('https://')) {
         const use = { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_fetch', input: { url: 'https://example.org/advisory' } };

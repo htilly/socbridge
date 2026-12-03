@@ -2541,7 +2541,7 @@
     var webAccess = h('input', { type: 'checkbox' });
     var webRow = h('div', null,
       h('label', { class: 'inline' }, webAccess, 'Web access'),
-      h('div', { class: 'help' }, 'Lets the assistant search the web and read public pages, such as an advisory a user links to. The lookups run at Anthropic, not from this server. Off by default: search queries leave for the search provider, and text planted in a log line could try to make the model put data into one.'));
+      h('div', { class: 'help' }, 'Lets the assistant search the web and read public pages, such as an advisory a user links to. The lookups run at Anthropic, not from this server. Off by default: search queries leave for the search provider, and text planted in a log line could try to make the model put data into one. When saved on, Test connection also runs one real web search.'));
     var out = h('div');
     var statusBox = h('span');
 

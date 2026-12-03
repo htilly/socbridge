@@ -303,6 +303,26 @@ async function runOpenAiCompatible(ai: ResolvedAi, o: RunOptions): Promise<numbe
   return step;
 }
 
+/** One real search through the model: the only way to know web search is enabled for this key's organization. */
+async function testWebSearch(client: Anthropic, model: string): Promise<string> {
+  const resp = await client.beta.messages.create(
+    {
+      model,
+      max_tokens: 2048,
+      tools: [{ ...webTools(model)[0], max_uses: 1 } as Anthropic.Beta.BetaToolUnion],
+      messages: [{ role: 'user', content: 'Search the web once for "CISA Known Exploited Vulnerabilities Catalog" and reply with only the title of the first result.' }],
+    },
+    { signal: AbortSignal.timeout(90_000) },
+  );
+  const result = resp.content.find((b) => b.type === 'web_search_tool_result');
+  if (!result) throw new Error('the model answered without searching, so web search could not be confirmed. Try again.');
+  if (!Array.isArray(result.content)) {
+    const code = result.content.error_code;
+    throw new Error(code === 'max_uses_exceeded' || code === 'too_many_requests' ? `web search is rate limited (${code}).` : `web search returned ${code}.`);
+  }
+  return `Web access works: a test search returned ${result.content.length} result${result.content.length === 1 ? '' : 's'}.`;
+}
+
 export async function runChat(ai: ResolvedAi, o: RunOptions): Promise<void> {
   const steps = ai.provider === 'anthropic' ? await runAnthropic(ai, o) : await runOpenAiCompatible(ai, o);
   if (steps >= o.maxSteps) o.emit({ type: 'notice', text: `Stopped after ${o.maxSteps} steps. Ask a narrower question to continue.` });
@@ -314,7 +334,15 @@ export async function testAi(ai: ResolvedAi): Promise<string> {
   if (ai.provider === 'anthropic') {
     const client = new Anthropic({ apiKey: ai.apiKey, maxRetries: 0 });
     const m = await client.models.retrieve(ai.model);
-    return `Connected to the Claude API. Model ${m.display_name} (${m.id}) is available.`;
+    const connected = `Connected to the Claude API. Model ${m.display_name} (${m.id}) is available.`;
+    if (!ai.webAccess) return connected;
+    let web: string;
+    try {
+      web = await testWebSearch(client, ai.model);
+    } catch (err) {
+      throw new Error(`${connected} But the web access test failed: ${aiErrorMessage(err)}`);
+    }
+    return `${connected} ${web}`;
   }
   const body = (await oaiFetch(ai, '/models', { method: 'GET', signal: AbortSignal.timeout(15_000) })) as { data?: { id: string }[] };
   const ids = (body.data ?? []).map((m) => m.id);
