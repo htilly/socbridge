@@ -774,7 +774,9 @@ local models have no web access.
 
 API keys are stored encrypted in the config, one per provider, and are
 write-only. **Test connection** checks the key and model without generating
-any tokens.
+any tokens. With Web access saved on it
+also runs one real web search through the model (a few cents at most), since
+that is the only way to know web search is enabled for the key's organization.
 
 What leaves the server: the question, earlier turns of the same conversation,
 and the tool results the model asks for (host names, package versions, CVE

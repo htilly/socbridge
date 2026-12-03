@@ -206,6 +206,9 @@ const wk = c.events.map((e) => e.type).join(',');
 check('Claude chat fetches a page: paused turn resumes, cited text is one passage', wk === 'tool,tool_done,text,done' && c.events[0].name === 'web_fetch' && c.events[1].ok === true && c.events[2].text === 'The advisory says patch now.', wk + ' ' + c.text.slice(0, 300));
 const sw = (await (await fetch(LLM + '/last')).json()).anthropic;
 check('Claude request with web access: server tools, prompt, paused turn sent back as is', sw.toolTypes.join() === 'web_search_20260209,web_fetch_20260209' && sw.system.includes('web_search') && sw.toolNames.includes('wazuh_list_agents') && sw.messages.length === 2 && sw.messages[1].role === 'assistant', JSON.stringify({ t: sw.toolTypes, n: sw.messages.length }));
+r = await api('POST', '/ai/test', {});
+const wt = (await (await fetch(LLM + '/last')).json()).anthropic.webTest;
+check('connection test also runs a web search when web access is on', r.data.ok === true && /Web access works: a test search returned 1 result\./.test(r.data.message) && wt?.type === 'web_search_20260209' && wt.max_uses === 1, r.data.message);
 r = await api('GET', '/chat/status'); check('chat status reports web access', r.data.web === true, JSON.stringify(r.data));
 
 // --- OAuth (Claude custom connector) ----------------------------------------
