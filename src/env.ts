@@ -31,6 +31,8 @@ export interface Env {
   encryptionKey: Key;
   /** Commit the image was built from (set at build time), reported by /health. */
   buildSha?: string;
+  /** When that commit was made (ISO 8601, set at build time). */
+  buildTime?: string;
   setupToken?: string;
   /** Hosts allowed in https OAuth redirect URIs (`*` = any). Loopback http is always allowed. */
   oauthRedirectHosts: string[];
@@ -179,6 +181,7 @@ export function loadEnv(e: NodeJS.ProcessEnv = process.env): Env {
     acme: tlsMode === 'acme' ? parseAcme(e) : undefined,
     encryptionKey: loadKeyring(e),
     buildSha: /^[0-9a-f]{7,40}$/.test(e.BUILD_SHA ?? '') ? e.BUILD_SHA!.slice(0, 7) : undefined,
+    buildTime: parseBuildTime(e.BUILD_TIME),
     setupToken: setupToken || undefined,
     oauthRedirectHosts: (e.OAUTH_REDIRECT_HOSTS ?? 'claude.ai,claude.com')
       .split(',')
@@ -187,4 +190,10 @@ export function loadEnv(e: NodeJS.ProcessEnv = process.env): Env {
     trustProxy: parseTrustProxy(e.TRUST_PROXY),
     requireSecureTransport: e.REQUIRE_SECURE_TRANSPORT === 'true',
   };
+}
+
+/** The build time as ISO 8601 UTC, or undefined when it is missing or not a date. */
+function parseBuildTime(v: string | undefined): string | undefined {
+  const t = Date.parse((v ?? '').trim());
+  return Number.isNaN(t) ? undefined : new Date(t).toISOString();
 }

@@ -12,9 +12,11 @@ RUN npm run build \
 
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 ARG GIT_SHA=""
+ARG BUILD_TIME=""
 ENV NODE_ENV=production \
     DATA_DIR=/data \
-    BUILD_SHA=$GIT_SHA
+    BUILD_SHA=$GIT_SHA \
+    BUILD_TIME=$BUILD_TIME
 LABEL org.opencontainers.image.revision=$GIT_SHA
 WORKDIR /app
 COPY --from=build /app/package.json ./

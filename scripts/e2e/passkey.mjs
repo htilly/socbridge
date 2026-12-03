@@ -69,6 +69,8 @@ check('setup options', r.status === 200 && r.data.options.authenticatorSelection
 r = await api('POST', '/auth/register/verify', { flowId: r.data.flowId, response: await create(r.data.options), label: 'Test key' });
 check('admin passkey registered + session', r.status === 200 && cookie !== '', r.data.error ?? '');
 r = await api('GET', '/me'); check('/me is admin', r.data.user?.role === 'admin' && r.data.setupRequired === false);
+check('/me reports version and build to signed-in users', /^\d+\.\d+\.\d+/.test(r.data.version) && r.data.buildSha === '0123456' && r.data.buildTime === '2026-12-03T18:51:14.000Z', JSON.stringify([r.data.version, r.data.buildSha, r.data.buildTime]));
+check('/me hides the build from signed-out visitors', preMe.data.version === undefined && preMe.data.buildSha === undefined && preMe.data.buildTime === undefined, JSON.stringify(preMe.data));
 r = await api('POST', '/auth/setup/options', { setupToken: SETUP, name: 'eve' });
 check('setup token dead after first admin', r.status === 409, r.data.error);
 r = await api('POST', '/auth/reauth/options', {});

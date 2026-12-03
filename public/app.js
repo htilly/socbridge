@@ -406,9 +406,28 @@
     return { render: render, start: startPolling, stop: stop, watch: watch, refresh: function () { load(false); } };
   })();
 
+  /** "0.1.0 · be4886a" next to the brand (signed-in users only), with the commit time on hover. */
+  function buildInfo(me) {
+    if (!me || !me.user || !me.version) return null;
+    var when = me.buildTime ? new Date(me.buildTime) : null;
+    var whenText = when && !isNaN(when) ? when.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    return {
+      short: 'v' + me.version + ' · ' + (me.buildSha || 'dev'),
+      long: 'Version ' + me.version + ', build ' + (me.buildSha || 'not set (not a release image)') + (whenText ? ', committed ' + whenText : ''),
+    };
+  }
+  function showBuild(me) {
+    var el = document.getElementById('build-info');
+    var b = buildInfo(me);
+    el.textContent = b ? b.short : '';
+    el.title = b ? b.long : '';
+    el.hidden = !b;
+  }
+
   function renderNav() {
     var nav = document.getElementById('nav');
     var me = state.me;
+    showBuild(me);
     if (!me || !me.user) { put(nav); return; }
     var current = location.hash.replace(/^#\/?/, '').split('/')[0] || 'findings';
     function link(id, text) {
@@ -440,7 +459,8 @@
           ['audit', 'Audit'],
         ]) : null,
         menu('My account', [['tokens', 'Access tokens'], ['passkeys', 'Passkeys']], [
-          h('div', { class: 'who' }, 'Signed in as ' + me.user.name + (me.user.role === 'admin' ? ' (admin)' : '')),
+          h('div', { class: 'who' }, 'Signed in as ' + me.user.name + (me.user.role === 'admin' ? ' (admin)' : ''),
+            buildInfo(me) ? h('div', { class: 'build' }, buildInfo(me).long) : null),
           h('button', {
             onclick: function () {
               api('POST', '/auth/logout', {}).then(function () { statusBar.stop(); }).then(aperture.close).then(start);
