@@ -163,6 +163,9 @@ button.link-button:hover { border-color: transparent; color: var(--text); text-d
 .link-steps li { margin: var(--space-1) 0; overflow-wrap: anywhere; }
 input.link-input { font-family: var(--font-data); letter-spacing: 0.12em; text-transform: uppercase; }
 .link-review { margin-top: var(--space-3); }
+.gate-build { text-align: center; color: var(--text-muted); font-size: var(--text-sm); font-family: var(--font-data); margin: var(--space-3) 0 0; }
+.gate-build a, .menu-list .who .build a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.gate-build a:hover, .menu-list .who .build a:hover { color: var(--text); }
 .gate.setup { max-width: 640px; }
 .gate.setup .split { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .gate.setup .lede { text-align: left; }

@@ -410,12 +410,27 @@
   /** "0.1.0 · be4886a" next to the brand (signed-in users only), with the commit time on hover. */
   function buildInfo(me) {
     if (!me || !me.user || !me.version) return null;
+    return buildText(me);
+  }
+  function buildText(me) {
+    if (!me || !me.version) return null;
     var when = me.buildTime ? new Date(me.buildTime) : null;
     var whenText = when && !isNaN(when) ? when.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
     return {
       short: 'v' + me.version + ' · ' + (me.buildSha || 'dev'),
       long: 'Version ' + me.version + ', build ' + (me.buildSha || 'not set (not a release image)') + (whenText ? ', committed ' + whenText : ''),
     };
+  }
+  /** The commit on GitHub, when the build and the source are known. */
+  function commitLink(me, text) {
+    if (!me.buildSha || !me.sourceUrl) return text;
+    return h('a', { href: me.sourceUrl + '/commit/' + me.buildSha, target: '_blank', rel: 'noopener noreferrer', title: 'Show this commit on GitHub' }, text);
+  }
+  /** "v0.1.0 · be4886a" below the sign-in box, the commit linked to GitHub. */
+  function buildFooter(me) {
+    var b = buildText(me);
+    if (!b) return null;
+    return h('p', { class: 'gate-build', title: b.long }, 'v' + me.version + ' · ', commitLink(me, me.buildSha || 'dev'));
   }
   function showBuild(me) {
     var el = document.getElementById('build-info');
@@ -461,7 +476,7 @@
         ]) : null,
         menu('My account', [['tokens', 'Access tokens'], ['passkeys', 'Passkeys']], [
           h('div', { class: 'who' }, 'Signed in as ' + me.user.name + (me.user.role === 'admin' ? ' (admin)' : ''),
-            buildInfo(me) ? h('div', { class: 'build' }, buildInfo(me).long) : null),
+            buildInfo(me) ? h('div', { class: 'build' }, buildInfo(me).long, me.buildSha && me.sourceUrl ? [' · ', commitLink(me, 'GitHub')] : null) : null),
           h('button', {
             onclick: function () {
               api('POST', '/auth/logout', {}).then(function () { statusBar.stop(); }).then(aperture.close).then(start);
@@ -554,6 +569,7 @@
         /^#\/?authorize\//.test(location.hash) ? notice('info', 'An app is asking to connect to SocBridge. Sign in to review the request.') : null,
         h('div', { class: 'row' }, btn, phone), phoneHelp, err,
         h('div', { class: 'row link-alt' }, codeBtn)),
+      buildFooter(me),
     ];
     mount(h('div', { class: 'gate' }, h('div', { class: 'gate-mark' }, aperture.mark(88, 'SocBridge')), nodes));
   }
@@ -632,7 +648,8 @@
           h('li', null, 'Type the code above and check that the device shown is this one.'),
           h('li', null, 'Approve. This page signs in by itself.')),
         out,
-        h('div', { class: 'row link-alt' }, back))));
+        h('div', { class: 'row link-alt' }, back)),
+      buildFooter(state.me)));
     begin();
   }
 

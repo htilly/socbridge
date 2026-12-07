@@ -7,7 +7,7 @@ import { BACKENDS, getModule, toolCatalog } from '../backends/registry.js';
 import { insecureBackend, transportOf, transportPolicy } from '../backends/transport.js';
 import type { BackendId, BackendModule } from '../backends/types.js';
 import { AccessLevelSchema, readAllScope, RoleSchema, type AccessToken, type Config, type User } from '../config/schema.js';
-import { VERSION } from '../version.js';
+import { SOURCE_URL, VERSION } from '../version.js';
 import { auditEvent } from './audit-event.js';
 import { currentUser, HttpError, requireAdmin, requireFresh, requireUser, type AppContext } from './context.js';
 
@@ -152,7 +152,11 @@ export function apiRouter(ctx: AppContext): Router {
   r.get('/me', (_req, res) => {
     const u = res.locals.user as User | undefined;
     res.json({
-      ...(u ? { version: VERSION, buildSha: ctx.env.buildSha ?? null, buildTime: ctx.env.buildTime ?? null } : {}),
+      // Shown on the sign-in page too: the source is public, and knowing the build helps when reporting a problem.
+      version: VERSION,
+      buildSha: ctx.env.buildSha ?? null,
+      buildTime: ctx.env.buildTime ?? null,
+      sourceUrl: SOURCE_URL,
       setupRequired: ctx.setupToken() !== null,
       publicUrl: ctx.env.origin,
       caAvailable: !!ctx.caCertPem,
