@@ -16,6 +16,7 @@ import { statusRouter } from './status.js';
 import { mcpRouter } from './mcp.js';
 import { oauthApiRouter, oauthRouter, RESOURCE_METADATA_PATH } from './oauth.js';
 import { passkeyRouter } from './passkeys.js';
+import { deviceLinkRouter } from './device-link.js';
 
 /** UI assets ship in /public and are inlined into the page so a strict nonce CSP covers them. */
 function loadAsset(name: string): string {
@@ -97,6 +98,7 @@ export function createApp(ctx: AppContext): express.Express {
     }
     next();
   });
+  api.use('/auth/link', deviceLinkRouter(ctx));
   api.use('/auth', passkeyRouter(ctx));
   api.use('/oauth', oauthApiRouter(ctx, ctx.oauth));
   api.use('/findings', findingsRouter(ctx));

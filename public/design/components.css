@@ -147,6 +147,22 @@ h2 { font-size: var(--text-lg); font-weight: var(--weight-semibold); margin: 0 0
 .gate .row { justify-content: center; }
 
 /* First-time setup: a wider gate with numbered steps and a certificate choice. */
+/* Sign in with a code: the code is read off one screen and typed on another. */
+button.link-button { border-color: transparent; color: var(--text-muted); font-size: var(--text-sm); padding: var(--space-1) var(--space-2); }
+button.link-button:hover { border-color: transparent; color: var(--text); text-decoration: underline; }
+.gate .link-alt { margin-top: var(--space-4); }
+.link-code {
+  font-family: var(--font-data); font-size: var(--text-xl); letter-spacing: 0.18em; text-align: center;
+  padding: var(--space-4); margin: var(--space-2) 0; border-radius: var(--radius-md);
+  background: var(--surface-sunken); border: var(--hairline) dashed var(--accent);
+  user-select: all;
+}
+.link-code.spent { opacity: .4; text-decoration: line-through; border-color: var(--line-strong); }
+.link-expiry { text-align: center; margin: 0 0 var(--space-3); }
+.link-steps { padding-left: var(--space-5); color: var(--text-muted); }
+.link-steps li { margin: var(--space-1) 0; overflow-wrap: anywhere; }
+input.link-input { font-family: var(--font-data); letter-spacing: 0.12em; text-transform: uppercase; }
+.link-review { margin-top: var(--space-3); }
 .gate.setup { max-width: 640px; }
 .gate.setup .split { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .gate.setup .lede { text-align: left; }

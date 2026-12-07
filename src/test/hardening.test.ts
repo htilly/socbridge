@@ -9,6 +9,7 @@ import path from 'node:path';
 import { listModels } from '../ai/providers.js';
 import { test } from 'node:test';
 import type { Request, Response } from 'express';
+import { describeUserAgent, DeviceLinks } from '../auth/device-link.js';
 import { SESSION_COOKIE, SessionManager } from '../auth/sessions.js';
 import { forbiddenAddress, HttpClient, MAX_RESPONSE_BYTES } from '../backends/http.js';
 import { checkAlertQuery } from '../backends/wazuh/queries.js';
@@ -166,4 +167,64 @@ test('assistant: no link-local base URL, no redirects, bounded error text', asyn
     srv.closeAllConnections();
     srv.close();
   }
+});
+
+test('sign-in with a code: one answer per code, expiry, refusal and typing slack', () => {
+  const links = new DeviceLinks();
+  const asker = { ip: '192.0.2.7', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1' };
+  const a = links.start(asker);
+  assert.match(a.code, /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+  assert.deepEqual(links.poll(a.pollToken), { status: 'pending', expiresAt: a.expiresAt });
+  assert.equal(links.find(a.code.toLowerCase().replace('-', ' '))?.requester.ip, '192.0.2.7', 'case and separators do not matter');
+  assert.equal(links.find('ABCD'), null);
+  assert.equal(links.poll('not-the-secret').status, 'expired', 'the code alone cannot collect the session');
+
+  const approval = { userId: 'u1', passkeyId: 'k1', verifiedAt: 123 };
+  assert.equal(links.approve(a.code, approval), true);
+  assert.equal(links.approve(a.code, approval), false, 'only a pending code can be answered');
+  assert.equal(links.find(a.code), null);
+  assert.deepEqual(links.poll(a.pollToken), { status: 'approved', approval, requester: asker });
+  assert.equal(links.poll(a.pollToken).status, 'expired', 'the session is handed out once');
+
+  const b = links.start(asker);
+  assert.equal(links.deny(b.code), true);
+  assert.equal(links.poll(b.pollToken).status, 'denied');
+
+  const c = links.start(asker);
+  links.cancel(c.pollToken);
+  assert.equal(links.find(c.code), null, 'a cancelled code cannot be approved');
+
+  const d = links.start(asker);
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 5 * 60_000 + 1;
+    assert.equal(links.find(d.code), null);
+    assert.equal(links.approve(d.code, approval), false);
+    assert.equal(links.poll(d.pollToken).status, 'expired');
+  } finally {
+    Date.now = now;
+  }
+
+  assert.equal(describeUserAgent(asker.userAgent), 'Safari on iPhone');
+  assert.equal(describeUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0'), 'Edge on Windows');
+  assert.equal(describeUserAgent('Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'), 'Firefox on Linux');
+  assert.equal(describeUserAgent(''), 'A browser');
+});
+
+test('sessions: a session opened with a code keeps the approver\'s passkey check, never a newer one', () => {
+  const m = new SessionManager();
+  const open = (verifiedAt?: number) => {
+    let sid = '';
+    m.create({ cookie: (_n: string, v: string) => { sid = v; } } as unknown as Response, 'u1', 'k1', verifiedAt);
+    return { headers: { cookie: `${SESSION_COOKIE}=${sid}` } } as Request;
+  };
+  const approver = open();
+  const info = m.current(approver)!;
+  assert.deepEqual([info.userId, info.passkeyId], ['u1', 'k1']);
+  const linked = open(info.verifiedAt);
+  assert.equal(m.isFresh(linked), true);
+  assert.equal(m.isFresh(open(Date.now() - 16 * 60_000)), false, 'an old check is not refreshed by linking');
+  assert.ok(m.current(open(Date.now() + 60 * 60_000))!.verifiedAt <= Date.now(), 'a check cannot lie in the future');
+  m.destroyForPasskey('u1', 'k1');
+  assert.equal(m.resolve(linked), null, 'removing the approver\'s passkey ends the linked session');
 });
