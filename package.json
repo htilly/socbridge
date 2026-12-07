@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "description": "MCP server that fronts a security tooling stack (Wazuh, Trivy, DefectDojo, Graylog) behind a single authenticated HTTPS endpoint.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/htilly/socbridge.git"
+  },
   "private": true,
   "type": "module",
   "main": "dist/index.js",
