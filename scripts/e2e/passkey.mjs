@@ -88,6 +88,43 @@ check('invite created', r.status === 201);
 await api('DELETE', '/invites/' + r.data.id);
 r = await api('DELETE', '/sessions/others');
 check('other sessions: none to end', r.status === 200 && r.data.ended === 0);
+// Sign in with a code: a second browser with no passkey, approved from this signed-in session.
+{
+  let devCookie = '';
+  const dev = async (path, body) => {
+    const res = await fetch(BASE + '/api' + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-socbridge': '1', origin: ORIGIN, 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0', ...(devCookie ? { cookie: devCookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const sc = res.headers.get('set-cookie'); if (sc && sc.includes('socbridge_sid=')) devCookie = sc.split(';')[0];
+    return { status: res.status, data: await res.json() };
+  };
+  let s = await dev('/auth/link/start', {});
+  check('code sign-in: a device without a session gets a code', s.status === 200 && /^[2-9A-Z]{4}-[2-9A-Z]{4}$/.test(s.data.code) && s.data.pollToken.length > 30, JSON.stringify(s.data));
+  let p = await dev('/auth/link/poll', { pollToken: s.data.pollToken });
+  check('code sign-in: pending until approved', p.data.status === 'pending' && devCookie === '', JSON.stringify(p.data));
+  r = await dev('/auth/link/lookup', { code: s.data.code });
+  check('code sign-in: looking up a code needs a session', r.status === 401, r.data.error);
+  r = await api('POST', '/auth/link/lookup', { code: 'ZZZZ-ZZZZ' });
+  check('code sign-in: an unknown code is refused', r.status === 404, r.data.error);
+  r = await api('POST', '/auth/link/lookup', { code: s.data.code.toLowerCase().replace('-', ' ') });
+  check('code sign-in: the approver sees which browser asked', r.status === 200 && r.data.device === 'Edge on Windows' && r.data.sameAddress === true, JSON.stringify(r.data));
+  r = await api('POST', '/auth/link/approve', { code: s.data.code });
+  check('code sign-in: approved from the signed-in session', r.status === 200, r.data.error ?? '');
+  p = await dev('/auth/link/poll', { pollToken: s.data.pollToken });
+  check('code sign-in: the waiting device gets a session', p.data.status === 'approved' && devCookie !== '' && devCookie !== cookie, JSON.stringify(p.data));
+  r = await dev('/me');
+  check('code sign-in: the new session is the approver\'s account', r.data.user?.id === meId, JSON.stringify(r.data.user));
+  p = await dev('/auth/link/poll', { pollToken: s.data.pollToken });
+  check('code sign-in: the answer is given once', p.data.status === 'expired', JSON.stringify(p.data));
+  r = await api('POST', '/auth/link/approve', { code: s.data.code });
+  check('code sign-in: a used code cannot be approved again', r.status === 404, r.data.error);
+  const before = devCookie; devCookie = '';
+  s = await dev('/auth/link/start', {});
+  r = await api('POST', '/auth/link/deny', { code: s.data.code });
+  p = await dev('/auth/link/poll', { pollToken: s.data.pollToken });
+  check('code sign-in: a refused code tells the waiting device', r.status === 200 && p.data.status === 'denied' && devCookie === '', JSON.stringify(p.data));
+  devCookie = before;
+  r = await api('DELETE', '/sessions/others');
+  check('code sign-in: the linked session is one of the account\'s sessions', r.status === 200 && r.data.ended === 1 && (await dev('/me')).data.user === null, JSON.stringify(r.data));
+}
 const health = await (await fetch(BASE + '/health')).json();
 check('/health names no version or build', JSON.stringify(health) === '{"status":"ok"}');
 await api('POST', '/auth/logout', {}); const old = cookie; cookie = '';

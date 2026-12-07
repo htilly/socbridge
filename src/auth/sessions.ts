@@ -32,10 +32,11 @@ export class SessionManager {
     setInterval(() => this.sweep(), 10 * 60 * 1000).unref();
   }
 
-  create(res: Response, userId: string, passkeyId: string): void {
+  /** `verifiedAt`: when the passkey was last checked; defaults to now (the passkey was just used). */
+  create(res: Response, userId: string, passkeyId: string, verifiedAt?: number): void {
     const sid = randomToken(32);
     const now = Date.now();
-    this.sessions.set(sha256Hex(sid), { userId, passkeyId, verifiedAt: now, createdAt: now, lastSeen: now });
+    this.sessions.set(sha256Hex(sid), { userId, passkeyId, verifiedAt: Math.min(verifiedAt ?? now, now), createdAt: now, lastSeen: now });
     res.cookie(SESSION_COOKIE, sid, {
       httpOnly: true,
       secure: true,
@@ -64,6 +65,12 @@ export class SessionManager {
   private find(req: Request): Session | undefined {
     const sid = readCookie(req, SESSION_COOKIE);
     return sid ? this.sessions.get(sha256Hex(sid)) : undefined;
+  }
+
+  /** The passkey and last check of the caller's session, for handing on to a device it signs in. */
+  current(req: Request): { userId: string; passkeyId: string; verifiedAt: number } | null {
+    const s = this.find(req);
+    return s ? { userId: s.userId, passkeyId: s.passkeyId, verifiedAt: s.verifiedAt } : null;
   }
 
   isFresh(req: Request): boolean {

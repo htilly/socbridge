@@ -268,6 +268,7 @@
     if (page === 'map') return viewAttackMap();
     if (page === 'chat') return viewChat();
     if (page === 'passkeys') return viewPasskeys();
+    if (page === 'link') return viewPasskeys(true);
     if (page === 'users' && me.user.role === 'admin') return viewUsers();
     if (page === 'services' && me.user.role === 'admin') return viewServices();
     if (page === 'backends' && me.user.role === 'admin') return viewBackends();
@@ -544,14 +545,95 @@
       signIn(phone, true);
       put(phoneHelp, notice('info', 'Scan the QR code with the camera of the phone that has the passkey. If no code appears, choose “iPhone, iPad or Android device” or “Use a phone or tablet” in the browser’s dialog. Bluetooth must be on in both devices, and both need internet access.'));
     } }, 'Use a phone (QR code)');
+    var codeBtn = h('button', { class: 'link-button', onclick: function () { viewSignInWithCode(); } },
+      'No passkey here? Sign in with a code from another device');
     var nodes = [
       h('div', { class: 'panel' },
         h('h1', null, 'Sign in'),
         h('p', { class: 'lede' }, 'Passkeys only. There are no passwords.'),
         /^#\/?authorize\//.test(location.hash) ? notice('info', 'An app is asking to connect to SocBridge. Sign in to review the request.') : null,
-        h('div', { class: 'row' }, btn, phone), phoneHelp, err),
+        h('div', { class: 'row' }, btn, phone), phoneHelp, err,
+        h('div', { class: 'row link-alt' }, codeBtn)),
     ];
     mount(h('div', { class: 'gate' }, h('div', { class: 'gate-mark' }, aperture.mark(88, 'SocBridge')), nodes));
+  }
+
+  /**
+   * For a device with no passkey of its own and no way to reach one (no Bluetooth, the QR code never shows):
+   * show a code, which the user approves on a device where they are already signed in.
+   */
+  function viewSignInWithCode() {
+    var codeBox = h('div', { class: 'link-code', 'aria-live': 'polite' }, '····-····');
+    var expiry = h('p', { class: 'muted small link-expiry' });
+    var out = h('div');
+    var again = h('button', { onclick: function () { begin(); } }, 'New code');
+    var back = h('button', { class: 'link-button', onclick: function () { stop(true); viewSignIn(); } }, 'Back to passkey sign-in');
+    var pollToken = null;
+    var timer = 0;
+    var tick = 0;
+    var expiresAt = 0;
+    var where = (state.me && state.me.publicUrl ? state.me.publicUrl.replace(/\/+$/, '') : location.origin) + '/#/link';
+
+    function stop(cancel) {
+      clearTimeout(timer);
+      clearInterval(tick);
+      timer = 0;
+      if (cancel && pollToken) api('POST', '/auth/link/cancel', { pollToken: pollToken }).catch(function () { /* gone anyway */ });
+      pollToken = null;
+    }
+    function countdown() {
+      var left = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
+      expiry.textContent = 'The code works for ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ' more.';
+    }
+    function finish(kind, text) {
+      stop(false);
+      codeBox.classList.add('spent');
+      expiry.textContent = '';
+      put(out, notice(kind, text), h('div', { class: 'row' }, again));
+    }
+    function poll() {
+      // Leaving the page (another view mounted) ends the wait.
+      if (!document.body.contains(codeBox)) return stop(true);
+      api('POST', '/auth/link/poll', { pollToken: pollToken }).then(function (r) {
+        if (!pollToken) return;
+        if (r.status === 'approved') { stop(false); return aperture.open().then(start); }
+        if (r.status === 'denied') return finish('error', 'The sign-in was refused on the other device.');
+        if (r.status === 'expired') return finish('info', 'The code expired. Get a new one to try again.');
+        timer = setTimeout(poll, 2000);
+      }, function () {
+        if (pollToken) timer = setTimeout(poll, 5000);
+      });
+    }
+    function begin() {
+      stop(true);
+      codeBox.classList.remove('spent');
+      put(out);
+      codeBox.textContent = '····-····';
+      api('POST', '/auth/link/start', {}).then(function (r) {
+        pollToken = r.pollToken;
+        expiresAt = r.expiresAt;
+        codeBox.textContent = r.code;
+        countdown();
+        tick = setInterval(countdown, 1000);
+        timer = setTimeout(poll, 2000);
+      }, function (e) {
+        codeBox.classList.add('spent');
+        put(out, notice('error', e.message), h('div', { class: 'row' }, again));
+      });
+    }
+
+    mount(h('div', { class: 'gate' }, h('div', { class: 'gate-mark' }, aperture.mark(88, 'SocBridge')),
+      h('div', { class: 'panel' },
+        h('h1', null, 'Sign in with a code'),
+        h('p', { class: 'lede' }, 'Approve this device from one where you are already signed in.'),
+        codeBox, expiry,
+        h('ol', { class: 'link-steps small' },
+          h('li', null, 'On your phone or computer that is signed in to SocBridge, open ', h('span', { class: 'arg' }, where), ' (or Passkeys → Sign in another device).'),
+          h('li', null, 'Type the code above and check that the device shown is this one.'),
+          h('li', null, 'Approve. This page signs in by itself.')),
+        out,
+        h('div', { class: 'row link-alt' }, back))));
+    begin();
   }
 
   /**
@@ -3240,7 +3322,53 @@
     };
   }
 
-  function viewPasskeys() {
+  /**
+   * Approve a sign-in on another device: the user types the code that device shows, checks which browser and
+   * address asked for it, and approves with a passkey check here.
+   */
+  function linkApprovePanel(focus) {
+    var input = h('input', { type: 'text', class: 'grow link-input', placeholder: 'ABCD-EFGH', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: '12', 'aria-label': 'Code shown on the other device' });
+    var out = h('div');
+    var check = h('button', { class: 'primary', onclick: function () { lookup(); } }, 'Continue');
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') lookup(); });
+    function lookup() {
+      var code = input.value.trim();
+      if (!code) return input.focus();
+      busy(check, api('POST', '/auth/link/lookup', { code: code }).then(function (d) {
+        var approve = h('button', { class: 'primary' }, 'Approve and sign in');
+        var deny = h('button', { class: 'danger' }, 'Refuse');
+        var msg = h('div');
+        approve.addEventListener('click', function () {
+          busy(approve, api('POST', '/auth/link/approve', { code: d.code }).then(function () {
+            input.value = '';
+            put(out, notice('success', 'Approved. ' + d.device + ' signs in within a few seconds.'));
+          }), msg);
+        });
+        deny.addEventListener('click', function () {
+          busy(deny, api('POST', '/auth/link/deny', { code: d.code }).then(function () {
+            input.value = '';
+            put(out, notice('info', 'Refused. The other device was told.'));
+          }), msg);
+        });
+        put(out, h('div', { class: 'link-review' },
+          h('table', { class: 'kv' }, h('tbody', null,
+            h('tr', null, h('th', null, 'Code'), h('td', null, d.code)),
+            h('tr', null, h('th', null, 'Device'), h('td', null, d.device)),
+            h('tr', null, h('th', null, 'Address'), h('td', null, d.ip + (d.sameAddress ? ' (same as this device)' : ''))),
+            h('tr', null, h('th', null, 'Asked'), h('td', null, fmt(d.createdAt))))),
+          notice('warning', 'Approve only a code you read on a device in front of you. Anyone who gets you to approve their code is signed in as you.'),
+          h('div', { class: 'row' }, approve, deny), msg));
+      }), out);
+    }
+    if (focus) setTimeout(function () { input.focus(); }, 0);
+    return h('div', { class: 'panel', id: 'link' },
+      h('h2', null, 'Sign in another device'),
+      h('p', { class: 'muted small' }, 'On a device without a passkey, choose “Sign in with a code from another device” and type the code it shows here. ' +
+        'Afterwards, add a passkey on that device so it can sign in by itself.'),
+      h('div', { class: 'row' }, input, check), out);
+  }
+
+  function viewPasskeys(focusLink) {
     var listBox = h('div');
     var err = h('div');
     function load() {
@@ -3271,11 +3399,14 @@
         busy(endOthers, api('DELETE', '/sessions/others').then(function (r) { put(endOut, notice('success', 'Ended ' + r.ended + ' other session(s).')); }), endOut);
       },
     }, 'End other sessions');
+    var linkPanel = linkApprovePanel(focusLink);
     mount(h('div', null,
       h('h1', null, 'Passkeys'),
+      focusLink ? linkPanel : null,
       h('div', { class: 'panel' },
         h('p', { class: 'muted small' }, 'Register a passkey on each device you sign in from, so losing one device does not lock you out.'),
         h('div', { class: 'row' }, label, add), err),
+      focusLink ? null : linkPanel,
       h('div', { class: 'panel' }, listBox),
       h('div', { class: 'panel' },
         h('p', { class: 'muted small' }, 'Signed in somewhere you no longer use? End every session except this one. Removing a passkey also ends the sessions opened with it.'),

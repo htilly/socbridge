@@ -153,7 +153,13 @@ live), for the 150 busiest sources per layer.
   connection in the web UI after signing in with their passkey.
 - **Web UI login:** passkeys (WebAuthn) only, no passwords. On a machine without
   one, *Use a phone (QR code)* signs in with the passkey on a phone; the browser
-  requires Bluetooth on both devices, as proof that the phone is nearby. Roles: `admin`
+  requires Bluetooth on both devices, as proof that the phone is nearby. Where
+  that does not work, *Sign in with a code from another device* shows a short
+  code that the user types on a device where they are already signed in
+  (`/#/link`, or Passkeys → *Sign in another device*). That device shows which
+  browser and address asked, and approves with a passkey check; the code is
+  valid for five minutes and only the waiting browser can collect the session.
+  The new session ends with the approving passkey if that is removed. Roles: `admin`
   (users, invites, backend settings) and `user` (own tokens and passkeys).
   The first admin enrols with a one-time setup token; later users enrol via
   single-use invite links that expire after 24 hours.
