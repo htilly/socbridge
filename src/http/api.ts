@@ -9,6 +9,7 @@ import type { BackendId, BackendModule } from '../backends/types.js';
 import { AccessLevelSchema, readAllScope, RoleSchema, type AccessToken, type Config, type User } from '../config/schema.js';
 import { SOURCE_URL, VERSION } from '../version.js';
 import { auditEvent } from './audit-event.js';
+import { phoneSignInAllowed } from './passkeys.js';
 import { currentUser, HttpError, requireAdmin, requireFresh, requireUser, type AppContext } from './context.js';
 
 const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -161,6 +162,8 @@ export function apiRouter(ctx: AppContext): Router {
       publicUrl: ctx.env.origin,
       caAvailable: !!ctx.caCertPem,
       oauthEnabled: ctx.oauth.enabled(),
+      // Whether the sign-in page offers the QR code for a passkey on a phone.
+      phoneSignIn: phoneSignInAllowed(ctx.store.get()),
       // Whether OAUTH_REDIRECT_HOSTS lets ChatGPT connectors finish sign-in;
       // the Access tokens page says what to change when it does not.
       chatgptRedirectAllowed: redirectAllowed(CHATGPT_REDIRECT, { httpsHosts: ctx.env.oauthRedirectHosts }),

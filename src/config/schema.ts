@@ -203,6 +203,16 @@ export const ServerOAuthSchema = z.object({
 });
 export type ServerOAuth = z.infer<typeof ServerOAuthSchema>;
 
+/**
+ * Passkey sign-in options. `phone` (default on): passkeys on a phone or tablet may be used from another
+ * computer over the QR code + Bluetooth ('hybrid') link. Off: only passkeys on the device itself or a
+ * security key (USB, NFC, BLE) are offered and accepted.
+ */
+export const ServerPasskeysSchema = z.object({
+  phone: z.boolean().default(true),
+});
+export type ServerPasskeys = z.infer<typeof ServerPasskeysSchema>;
+
 /** Audit log options. The log itself is a separate append-only file. */
 export const ServerAuditSchema = z.object({
   /** Graylog GELF HTTP input, e.g. http://graylog:12201/gelf. Empty = no forwarding. */
@@ -258,6 +268,7 @@ export const ConfigSchema = z.object({
       tls: ServerTlsSchema.optional(),
       ai: ServerAiSchema.optional(),
       oauth: ServerOAuthSchema.optional(),
+      passkeys: ServerPasskeysSchema.optional(),
       audit: ServerAuditSchema.optional(),
     })
     .default({}),

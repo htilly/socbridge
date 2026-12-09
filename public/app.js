@@ -530,7 +530,10 @@
         '(passkeys are disabled on pages with a certificate warning). Get a trusted certificate or trust ca.crt, reload, and try again. ' +
         'If the address bar shows no warning, the prompt was simply cancelled or timed out.';
     }
-    return 'The browser refused to use a passkey. If the passkey is on your phone, use the QR code choice with Bluetooth on in both devices. Otherwise the prompt was cancelled or timed out (try again), or the browser still ' +
+    var phoneTip = me.phoneSignIn === false
+      ? 'Passkeys on a phone (QR code) are turned off on this server: use a passkey on this device or a security key. '
+      : 'If the passkey is on your phone, use the QR code choice with Bluetooth on in both devices. ';
+    return 'The browser refused to use a passkey. ' + phoneTip + 'Otherwise the prompt was cancelled or timed out (try again), or the browser still ' +
       'treats this site as unsafe: if the address bar says “Not Secure” although the certificate is valid, it remembers a certificate ' +
       'warning you clicked past earlier. Quit the browser completely (⌘Q on a Mac) and reopen it, or use a private window, then try again.';
   }
@@ -567,7 +570,7 @@
         h('h1', null, 'Sign in'),
         h('p', { class: 'lede' }, 'Passkeys only. There are no passwords.'),
         /^#\/?authorize\//.test(location.hash) ? notice('info', 'An app is asking to connect to SocBridge. Sign in to review the request.') : null,
-        h('div', { class: 'row' }, btn, phone), phoneHelp, err,
+        h('div', { class: 'row' }, btn, me.phoneSignIn === false ? null : phone), phoneHelp, err,
         h('div', { class: 'row link-alt' }, codeBtn)),
       buildFooter(me),
     ];
@@ -2588,11 +2591,44 @@
     var panel = tlsPanel(api);
     var ai = aiPanel();
     var conn = connectorsPanel();
-    mount(h('div', null, h('h1', null, 'Server'), h('h2', null, 'Certificate'), panel.node, h('h2', null, 'Assistant'), ai.node,
-      h('h2', null, 'Connectors (OAuth)'), conn.node));
+    var signIn = signInPanel();
+    mount(h('div', null, h('h1', null, 'Server'), h('h2', null, 'Certificate'), panel.node, h('h2', null, 'Sign-in'), signIn.node,
+      h('h2', null, 'Assistant'), ai.node, h('h2', null, 'Connectors (OAuth)'), conn.node));
     panel.load();
+    signIn.load();
     ai.load();
     conn.load();
+  }
+
+  // ---- server: passkey sign-in ----
+  function signInPanel() {
+    var box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
+    var phone = h('input', { type: 'checkbox' });
+    var out = h('div');
+    var save = h('button', {
+      class: 'primary',
+      onclick: function () {
+        if (!phone.checked && !confirm('Turn off phone sign-in (QR code)? Anyone whose only passkey is on a phone must then use a passkey on their computer or a security key, or sign in with a code from another device.')) return;
+        busy(save, api('PUT', '/auth/settings', { phone: phone.checked }).then(function (v) {
+          state.me.phoneSignIn = v.phone;
+          phone.checked = v.phone;
+          put(out, notice('success', v.phone ? 'Phone sign-in (QR code) allowed.' : 'Phone sign-in (QR code) turned off. Only passkeys on the device itself and security keys are accepted.'));
+        }), out);
+      },
+    }, 'Save');
+    function load() {
+      api('GET', '/auth/settings').then(function (v) {
+        phone.checked = v.phone;
+        put(box,
+          h('p', { class: 'muted small' },
+            'With phone sign-in on, a passkey on a phone or tablet can sign in on another computer by scanning a QR code (over Bluetooth). ' +
+            'Turn it off to allow only passkeys stored on the device itself (Windows Hello, Touch ID, Android, iCloud on that device) and physical security keys (USB, NFC). ' +
+            'Signing in with a code from another device still works.'),
+          h('label', { class: 'inline' }, phone, 'Allow passkeys on a phone (QR code)'),
+          h('div', { class: 'row' }, save), out);
+      }).catch(function (e) { put(box, notice('error', e.message)); });
+    }
+    return { node: h('div', { class: 'panel' }, box), load: load };
   }
 
   // ---- server: OAuth for connectors ----

@@ -153,7 +153,10 @@ live), for the 150 busiest sources per layer.
   connection in the web UI after signing in with their passkey.
 - **Web UI login:** passkeys (WebAuthn) only, no passwords. On a machine without
   one, *Use a phone (QR code)* signs in with the passkey on a phone; the browser
-  requires Bluetooth on both devices, as proof that the phone is nearby. Where
+  requires Bluetooth on both devices, as proof that the phone is nearby. An
+  admin can turn this off (Server → *Sign-in*): then only passkeys stored on the
+  device itself and physical security keys (USB, NFC) are offered and accepted,
+  and the browser shows no QR code. Where
   that does not work, *Sign in with a code from another device* shows a short
   code that the user types on a device where they are already signed in
   (`/#/link`, or Passkeys → *Sign in another device*). That device shows which
