@@ -14,7 +14,7 @@ import { newId, randomToken, safeEqualHex, safeEqualString, sha256Hex } from '..
 import type { Config, Role, User } from '../config/schema.js';
 import { errMessage, log } from '../log.js';
 import { auditEvent } from './audit-event.js';
-import { currentUser, HttpError, requireFresh, type AppContext } from './context.js';
+import { currentUser, HttpError, requireAdmin, requireFresh, type AppContext } from './context.js';
 
 /**
  * Passkey (WebAuthn) ceremonies. There are no passwords anywhere:
@@ -72,6 +72,39 @@ export function phoneCredentials(users: readonly User[]): { id: string; transpor
     .slice(0, MAX_ALLOW)
     .map((p) => ({ id: p.id, transports: ['hybrid'] }));
 }
+
+/** Transports that reach an authenticator without the QR code + Bluetooth link to a phone. */
+const LOCAL_TRANSPORTS: AuthenticatorTransport[] = ['internal', 'usb', 'nfc', 'ble'];
+
+/** Whether passkeys on a phone may be used over the QR code ('hybrid'). On unless an administrator turned it off. */
+export function phoneSignInAllowed(cfg: Readonly<Config>): boolean {
+  return cfg.server.passkeys?.phone !== false;
+}
+
+/**
+ * Passkeys as reachable without the QR code: 'hybrid' is dropped from each, and one with no known transports is
+ * offered over every local one. A browser handed only these shows no QR code choice. Null when there are more
+ * than the browser takes; the sign-in is then discoverable and the check at verify does the work.
+ */
+export function localCredentials(passkeys: readonly User['passkeys'][number][]): { id: string; transports: AuthenticatorTransport[] }[] | null {
+  if (passkeys.length > MAX_ALLOW) return null;
+  return passkeys.map((p) => {
+    const t = (p.transports as AuthenticatorTransport[]).filter((x) => x !== 'hybrid');
+    return { id: p.id, transports: p.transports.length === 0 ? LOCAL_TRANSPORTS : t.length ? t : ['internal'] };
+  });
+}
+
+/**
+ * A ceremony that went over the QR code link to a phone: the browser reports a 'cross-platform' authenticator, and
+ * the passkey's transports name 'hybrid' and nothing a security key uses. Browsers that report no attachment pass.
+ */
+export function usedPhone(attachment: unknown, transports: readonly string[]): boolean {
+  if (attachment !== 'cross-platform') return false;
+  return transports.includes('hybrid') && !transports.some((t) => t === 'usb' || t === 'nfc' || t === 'ble' || t === 'smart-card');
+}
+
+/** WebAuthn `hints` (Level 3); the library does not set them, so they are added to its JSON. */
+const LOCAL_HINTS = ['security-key', 'client-device'];
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const r = schema.safeParse(value);
@@ -134,6 +167,7 @@ export function passkeyRouter(ctx: AppContext): Router {
       excludeCredentials: exclude.map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransport[] })),
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
     });
+    if (!phoneSignInAllowed(ctx.store.get())) Object.assign(options, { hints: LOCAL_HINTS });
     const flowId = randomToken(16);
     addFlow(flowId, { kind: 'register', challenge: options.challenge, expires: Date.now() + FLOW_TTL_MS, mode, user: pending, inviteId });
     return { flowId, options };
@@ -205,6 +239,10 @@ export function passkeyRouter(ctx: AppContext): Router {
     }
     if (!verification.verified || !verification.registrationInfo) throw new HttpError(400, 'Passkey could not be verified');
     const cred = verification.registrationInfo.credential;
+    const reg = body.response as RegistrationResponseJSON;
+    if (!phoneSignInAllowed(ctx.store.get()) && usedPhone(reg?.authenticatorAttachment, cred.transports ?? reg?.response?.transports ?? [])) {
+      throw new HttpError(403, 'Passkeys on a phone (QR code) are turned off on this server. Create the passkey on this device or a security key.');
+    }
     const now = new Date().toISOString();
     const passkey = {
       id: cred.id,
@@ -261,12 +299,17 @@ export function passkeyRouter(ctx: AppContext): Router {
   router.post('/login/options', async (req, res) => {
     guardStart(req);
     const { phone } = parse(z.object({ phone: z.boolean().optional() }), req.body ?? {});
+    const cfg = ctx.store.get();
+    const allowPhone = phoneSignInAllowed(cfg);
+    if (phone && !allowPhone) throw new HttpError(403, 'Signing in with a phone (QR code) is turned off on this server');
+    const local = allowPhone ? null : localCredentials(cfg.users.filter((u) => !u.disabled).flatMap((u) => u.passkeys));
     const options = await generateAuthenticationOptions({
       rpID: ctx.env.rpId,
       timeout: PROMPT_MS,
       userVerification: 'required',
-      allowCredentials: phone ? phoneCredentials(ctx.store.get().users) : undefined,
+      allowCredentials: phone ? phoneCredentials(cfg.users) : (local ?? undefined),
     });
+    if (!allowPhone) Object.assign(options, { hints: LOCAL_HINTS });
     const flowId = randomToken(16);
     addFlow(flowId, { kind: 'login', challenge: options.challenge, expires: Date.now() + FLOW_TTL_MS });
     res.json({ flowId, options });
@@ -279,8 +322,11 @@ export function passkeyRouter(ctx: AppContext): Router {
       rpID: ctx.env.rpId,
       timeout: PROMPT_MS,
       userVerification: 'required',
-      allowCredentials: user.passkeys.map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransport[] })),
+      allowCredentials: phoneSignInAllowed(ctx.store.get())
+        ? user.passkeys.map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransport[] }))
+        : (localCredentials(user.passkeys) ?? user.passkeys.slice(0, MAX_ALLOW).map((p) => ({ id: p.id, transports: LOCAL_TRANSPORTS }))),
     });
+    if (!phoneSignInAllowed(ctx.store.get())) Object.assign(options, { hints: LOCAL_HINTS });
     const flowId = randomToken(16);
     addFlow(flowId, { kind: 'login', challenge: options.challenge, expires: Date.now() + FLOW_TTL_MS, reauth: user.id });
     res.json({ flowId, options });
@@ -303,6 +349,9 @@ export function passkeyRouter(ctx: AppContext): Router {
     if (!user || !passkey) return fail('Unknown passkey');
     if (flow.reauth && (flow.reauth !== user.id || (res.locals.user as User | undefined)?.id !== user.id)) return fail('Passkey does not belong to the signed-in user', user);
     if (user.disabled) return fail('Account is disabled', user);
+    if (!phoneSignInAllowed(ctx.store.get()) && usedPhone(response.authenticatorAttachment, passkey.transports)) {
+      return fail('Signing in with a phone (QR code) is turned off on this server', user);
+    }
     const handle = response.response?.userHandle;
     if (handle && handle !== user.webauthnUserId) return fail('Passkey does not belong to this account', user);
 
@@ -343,6 +392,21 @@ export function passkeyRouter(ctx: AppContext): Router {
     ctx.sessions.create(res, user.id, passkey.id);
     await auditEvent(ctx, { by: user, action: 'auth.sign_in', text: 'User signed in', access: 'read', details: { ip: req.ip } });
     res.json({ ok: true });
+  });
+
+  // --- Settings (administrators) -----------------------------------------
+  const settingsView = () => ({ phone: phoneSignInAllowed(ctx.store.get()) });
+  router.get('/settings', requireAdmin, (_req, res) => {
+    res.json(settingsView());
+  });
+  router.put('/settings', requireAdmin, requireFresh(ctx), async (req, res) => {
+    const me = currentUser(res);
+    const body = parse(z.object({ phone: z.boolean() }), req.body);
+    await ctx.store.mutate((draft) => {
+      draft.server.passkeys = { ...(draft.server.passkeys ?? {}), phone: body.phone };
+    });
+    await auditEvent(ctx, { by: me, action: 'admin.passkeys.settings', text: 'Phone sign-in (QR code) ' + (body.phone ? 'allowed' : 'turned off'), details: { phone: body.phone } });
+    res.json(settingsView());
   });
 
   router.post('/logout', async (req, res) => {

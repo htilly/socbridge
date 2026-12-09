@@ -119,3 +119,24 @@ test('phone sign-in lists phone-capable passkeys as hybrid-only', async () => {
   ]);
   assert.deepEqual(phoneCredentials([]), []);
 });
+
+test('phone sign-in turned off: no QR code offered, phone ceremonies refused', async () => {
+  const { localCredentials, usedPhone, phoneSignInAllowed } = await import('../http/passkeys.js');
+  const pk = (id: string, transports: string[]) => ({ id, publicKey: '', counter: 0, transports, label: id, createdAt: '' });
+  assert.deepEqual(localCredentials([pk('phone', ['hybrid', 'internal']), pk('only', ['hybrid']), pk('key', ['usb', 'nfc']), pk('old', [])]), [
+    { id: 'phone', transports: ['internal'] },
+    { id: 'only', transports: ['internal'] },
+    { id: 'key', transports: ['usb', 'nfc'] },
+    { id: 'old', transports: ['internal', 'usb', 'nfc', 'ble'] },
+  ]);
+  assert.equal(localCredentials(Array.from({ length: 65 }, (_, i) => pk(String(i), ['usb']))), null);
+  // Over the QR code: a cross-platform authenticator reached only by 'hybrid'.
+  assert.equal(usedPhone('cross-platform', ['hybrid', 'internal']), true);
+  assert.equal(usedPhone('platform', ['hybrid', 'internal']), false);
+  assert.equal(usedPhone('cross-platform', ['usb', 'nfc']), false);
+  assert.equal(usedPhone('cross-platform', []), false);
+  assert.equal(usedPhone(undefined, ['hybrid']), false);
+  const cfg = (server: object) => ({ server }) as unknown as Parameters<typeof phoneSignInAllowed>[0];
+  assert.equal(phoneSignInAllowed(cfg({})), true);
+  assert.equal(phoneSignInAllowed(cfg({ passkeys: { phone: false } })), false);
+});
