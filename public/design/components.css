@@ -599,6 +599,9 @@ button.attack-name { border: 0; background: none; padding: 0; color: var(--text)
 .crt canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; margin: var(--space-3) 0; }
 .crt-top, .crt-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); justify-content: space-between; text-transform: uppercase; letter-spacing: 0.06em; }
 .crt-legend { justify-content: flex-start; }
+.crt-state.live::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: var(--space-2); border-radius: 50%; background: var(--crt-live); box-shadow: 0 0 6px var(--crt-live); vertical-align: 0.05em; animation: crt-pulse 1.6s ease-in-out infinite; }
+@keyframes crt-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.25; transform: scale(0.7); } }
+@media (prefers-reduced-motion: reduce) { .crt-state.live::before { animation: none; } }
 .crt-legend .key { display: inline-block; width: 8px; height: 8px; margin-right: var(--space-2); }
 .crt-boards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--space-5); margin-top: var(--space-4); text-transform: uppercase; }
 .crt-boards h2 { font: inherit; letter-spacing: 0.1em; margin: 0 0 var(--space-2); border-bottom: var(--hairline) dashed var(--crt-line); padding-bottom: var(--space-1); }

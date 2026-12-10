@@ -1,6 +1,6 @@
 {
   "name": "socbridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "MCP server that fronts a security tooling stack (Wazuh, Trivy, DefectDojo, Graylog) behind a single authenticated HTTPS endpoint.",
   "license": "MIT",
   "repository": {
