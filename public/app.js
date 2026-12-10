@@ -1853,13 +1853,45 @@
     var audio = null;
     var run = 0; // a new mode ends the previous loop and drops its answers
     var paused = false;
+    // Full screen shows the amber screen alone. Where the browser cannot (iPhone), the screen covers the page instead.
+    var screen = h('div', { class: 'crt' });
+    var exitFull = h('button', { class: 'crt-exit', type: 'button', onclick: function () { toggleFull(); } }, 'Exit full screen');
+    function fullElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+    function isFull() { return fullElement() === screen || screen.classList.contains('crt-cover'); }
+    function toggleFull() {
+      if (fullElement() === screen) {
+        (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } else if (screen.classList.contains('crt-cover')) {
+        screen.classList.remove('crt-cover'); document.body.classList.remove('crt-covered'); renderControls();
+      } else if (screen.requestFullscreen || screen.webkitRequestFullscreen) {
+        var asked = (screen.requestFullscreen || screen.webkitRequestFullscreen).call(screen);
+        if (asked && asked.catch) asked.catch(function () { cover(); });
+      } else cover();
+    }
+    function cover() { screen.classList.add('crt-cover'); document.body.classList.add('crt-covered'); renderControls(); }
+    function onFullChange() { if (!screen.isConnected) return stopFull(); renderControls(); }
+    function stopFull() {
+      document.removeEventListener('fullscreenchange', onFullChange);
+      document.removeEventListener('webkitfullscreenchange', onFullChange);
+      document.removeEventListener('keydown', onFullKey);
+      document.body.classList.remove('crt-covered');
+    }
+    function onFullKey(e) {
+      if (!screen.isConnected) return stopFull();
+      if (e.key === 'Escape' && screen.classList.contains('crt-cover')) toggleFull();
+    }
+    document.addEventListener('fullscreenchange', onFullChange);
+    document.addEventListener('webkitfullscreenchange', onFullChange);
+    document.addEventListener('keydown', onFullKey);
+    window.addEventListener('hashchange', stopFull, { once: true });
+    canvas.addEventListener('dblclick', toggleFull);
+    put(screen,
+        h('div', { class: 'crt-top' }, state_, clock, score, exitFull),
+        canvas, legend,
+        h('div', { class: 'crt-boards' }, h('div', null, h('h2', null, 'High scores'), countries), h('div', null, h('h2', null, 'Incoming'), log)));
     mount(h('div', null,
       h('div', { class: 'page-head' }, h('h1', null, 'Pew pew map'), controls),
-      messages, edgeMessages, hint,
-      h('div', { class: 'crt' },
-        h('div', { class: 'crt-top' }, state_, clock, score),
-        canvas, legend,
-        h('div', { class: 'crt-boards' }, h('div', null, h('h2', null, 'High scores'), countries), h('div', null, h('h2', null, 'Incoming'), log))),
+      messages, edgeMessages, hint, screen,
       note, edgeNote));
 
     function px(lon, lat) { return [(lon + 180) * 2, (TOP - lat) * 2]; }
@@ -2013,7 +2045,8 @@
             if (mapSound && !audio && Ctx) audio = new Ctx();
             renderControls();
           },
-        }, 'Sound'));
+        }, 'Sound'),
+        h('button', { class: 'chip-toggle', 'aria-pressed': isFull() ? 'true' : 'false', title: 'Or double-click the map', onclick: function () { toggleFull(); } }, 'Full screen'));
     }
 
     function start_() {

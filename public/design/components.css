@@ -606,5 +606,13 @@ button.attack-name { border: 0; background: none; padding: 0; color: var(--text)
 .crt-boards li { display: flex; gap: var(--space-3); justify-content: space-between; }
 .crt-boards li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crt-ramp { display: inline-block; width: 72px; height: 8px; margin: 0 var(--space-2); background: linear-gradient(to right, var(--crt-land), var(--crt-heat-low), var(--crt-heat-mid), var(--crt-heat-high)); }
+/* Full screen: the screen alone, the map as large as fits above the boards. */
+.crt-exit { display: none; font: inherit; text-transform: uppercase; letter-spacing: 0.06em; color: var(--crt-text); background: none; border: var(--hairline) solid var(--crt-line); border-radius: var(--radius-sm); padding: 0 var(--space-2); cursor: pointer; position: relative; z-index: 1; }
+.crt:fullscreen, .crt.crt-cover { display: flex; flex-direction: column; border: 0; border-radius: 0; width: 100%; height: 100%; box-sizing: border-box; font-size: var(--text-sm); }
+.crt.crt-cover { position: fixed; inset: 0; z-index: 1000; overflow: auto; }
+body.crt-covered { overflow: hidden; }
+.crt:fullscreen .crt-exit, .crt.crt-cover .crt-exit { display: inline-block; }
+.crt:fullscreen canvas, .crt.crt-cover canvas { flex: 1 1 0; min-height: 0; width: 100%; height: 100%; object-fit: contain; }
+.crt:fullscreen .crt-boards ol, .crt.crt-cover .crt-boards ol { min-height: 0; height: 9.6em; overflow: hidden; }
 .map-style { margin: 0 var(--space-3); }
 @media (max-width: 640px) { .map-style { margin: 0; } }
