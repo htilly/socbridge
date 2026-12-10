@@ -1847,7 +1847,9 @@
     var messages = h('div'), edgeMessages = h('div'), hint = h('div');
     var edgeReady = false; // Graylog is there to ask
     var homeless = null; // null, or 'all' / 'some' when attacks have no target to fly to
-    var clock = h('span'), score = h('span'), state_ = h('span');
+    var clock = h('span'), score = h('span'), state_ = h('span', { class: 'crt-state' });
+    /** The status in the screen's top line; while live, a dot pulses in front of it. */
+    function setState(text) { state_.classList.toggle('live', text === 'Live'); put(state_, text); }
     var countries = h('ol'), log = h('ol'), legend = h('div', { class: 'crt-legend' });
     var note = h('p', { class: 'muted small' }), edgeNote = h('p', { class: 'muted small' });
     var audio = null;
@@ -1862,18 +1864,37 @@
       if (fullElement() === screen) {
         (document.exitFullscreen || document.webkitExitFullscreen).call(document);
       } else if (screen.classList.contains('crt-cover')) {
-        screen.classList.remove('crt-cover'); document.body.classList.remove('crt-covered'); renderControls();
+        screen.classList.remove('crt-cover'); document.body.classList.remove('crt-covered'); renderControls(); awake();
       } else if (screen.requestFullscreen || screen.webkitRequestFullscreen) {
         var asked = (screen.requestFullscreen || screen.webkitRequestFullscreen).call(screen);
         if (asked && asked.catch) asked.catch(function () { cover(); });
       } else cover();
     }
-    function cover() { screen.classList.add('crt-cover'); document.body.classList.add('crt-covered'); renderControls(); }
-    function onFullChange() { if (!screen.isConnected) return stopFull(); renderControls(); }
+    function cover() { screen.classList.add('crt-cover'); document.body.classList.add('crt-covered'); renderControls(); awake(); }
+    function onFullChange() { if (!screen.isConnected) return stopFull(); renderControls(); awake(); }
+    // A wall screen must not go to sleep: in full screen the page holds a screen wake lock where the browser has one.
+    // The browser drops it when the tab is hidden, so it is asked for again when the page shows.
+    var wakeLock = null, leaving = false; // wakeLock: the pending or granted request
+    function wanted() { return !leaving && screen.isConnected && isFull() && document.visibilityState === 'visible'; }
+    function awake() {
+      if (wanted() && !wakeLock && navigator.wakeLock) {
+        var mine = wakeLock = navigator.wakeLock.request('screen');
+        mine.then(function (l) {
+          l.addEventListener('release', function () { if (wakeLock === mine) wakeLock = null; });
+          if (wakeLock !== mine || !wanted()) l.release();
+        }, function () { if (wakeLock === mine) wakeLock = null; });
+      } else if (!wanted() && wakeLock) {
+        var held = wakeLock; wakeLock = null;
+        held.then(function (l) { l.release(); }, function () {});
+      }
+    }
     function stopFull() {
       document.removeEventListener('fullscreenchange', onFullChange);
       document.removeEventListener('webkitfullscreenchange', onFullChange);
       document.removeEventListener('keydown', onFullKey);
+      document.removeEventListener('visibilitychange', awake);
+      leaving = true;
+      awake();
       document.body.classList.remove('crt-covered');
     }
     function onFullKey(e) {
@@ -1883,6 +1904,7 @@
     document.addEventListener('fullscreenchange', onFullChange);
     document.addEventListener('webkitfullscreenchange', onFullChange);
     document.addEventListener('keydown', onFullKey);
+    document.addEventListener('visibilitychange', awake);
     window.addEventListener('hashchange', stopFull, { once: true });
     canvas.addEventListener('dblclick', toggleFull);
     put(screen,
@@ -2059,7 +2081,7 @@
       homeless = null; renderHint();
       titles = {};
       put(messages); put(edgeMessages); put(note); put(edgeNote); put(legend); put(clock); put(score); put(countries); put(log);
-      put(state_, 'Loading…');
+      setState('Loading…');
 
       function targetOf(e) { return targets[e.agent] || targets[''] || null; }
 
@@ -2251,9 +2273,9 @@
           var now = Date.now();
           fresh.forEach(function (e, i) { queue.push(Object.assign({}, e, { at: now + i * 10000 / fresh.length })); });
           sortQueue();
-          put(state_, 'Live');
+          setState('Live');
           put(messages);
-        }).catch(function (e) { if (my === run) { put(state_, 'No signal'); put(messages, notice('error', e.message)); } })
+        }).catch(function (e) { if (my === run) { setState('No signal'); put(messages, notice('error', e.message)); } })
           .finally(function () { setTimeout(poll, 10000); });
       }
 
@@ -2274,7 +2296,7 @@
         while (!live && next < queue.length && queue[next].at < simFrom) next++;
         var first = next;
         renderLegend();
-        put(state_, live ? 'Live' : 'Replay ' + (mapMode === '24h' ? '24 hours' : '7 days'));
+        setState(live ? 'Live' : 'Replay ' + (mapMode === '24h' ? '24 hours' : '7 days'));
         put(note,
           live ? 'New alerts are fetched every 10 seconds; scores and heat cover the last 24 hours. ' : '',
           'Shots at logins and services are real Wazuh alerts. Positions come from GeoIP: they are approximate, often only the country, and show where the address is registered or used, not who is behind it. ',
@@ -2303,7 +2325,7 @@
         if (!live) board();
         last = performance.now();
         requestAnimationFrame(frame);
-      }).catch(function (e) { if (my === run) { put(state_, 'No signal'); put(messages, notice('error', e.message)); } });
+      }).catch(function (e) { if (my === run) { setState('No signal'); put(messages, notice('error', e.message)); } });
     }
 
     renderControls();

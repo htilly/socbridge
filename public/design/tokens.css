@@ -54,6 +54,7 @@
   --crt-heat-high: #7C1F1E;
   --crt-line: #7D5C2E;
   --crt-text: #D9A860;
+  --crt-live: #E5483D; /* the on-air dot in front of LIVE */
   --crt-ssh: #C9645A;
   --crt-smtp: #C4A552;
   --crt-imap: #6FA3B5;
