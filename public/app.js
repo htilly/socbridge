@@ -1816,7 +1816,9 @@
   function viewAttackMap() {
     var W = 720, H = 290, TOP = 85; // latitudes 85 N to 60 S
     var REPLAY_MS = { '24h': 120000, '7d': 300000 };
-    var FLIGHT = 1100, FADE = 900;
+    // Missiles fly at one speed on screen (pixels per millisecond), so a long way takes longer.
+    var SPEED = 0.2, TRAIL = 60, FADE = 900;
+    var SQUARE_LIFE = 1100; // a square has no way to fly; it stays this long before fading out
     // The blocks of one source are shot as a cluster; a large one tightens up instead of going on for minutes.
     var BURST_GAP = 200, BURST_MAX = 3000;
     var MAX_IN_FLIGHT = 1000; // more than this cannot be told apart, and drawing them would stall the page
@@ -2017,6 +2019,16 @@
       return out;
     }
 
+    /** How far along the screen each point of a path is; the jump across the date line adds nothing. */
+    function lengths(path) {
+      var out = [0];
+      for (var i = 1; i < path.length; i++) {
+        var dx = path[i][0] - path[i - 1][0], dy = path[i][1] - path[i - 1][1];
+        out.push(out[i - 1] + (Math.abs(dx) > W / 2 ? 0 : Math.sqrt(dx * dx + dy * dy)));
+      }
+      return out;
+    }
+
     function pew() {
       if (!mapSound || !audio) return;
       var t = audio.currentTime;
@@ -2105,8 +2117,9 @@
         counted.push(e);
         var from = px(e.lon, e.lat), path = target ? greatCircle(e, target) : null;
         var n = e.n || 1, gap = Math.min(BURST_GAP, BURST_MAX / n);
+        var at = path && lengths(path), flight = at ? at[at.length - 1] / SPEED : SQUARE_LIFE;
         // A shot with a start time ahead of the clock waits for its turn.
-        for (var i = 0; i < n; i++) shots.push({ t: now + i * gap, e: e, from: from, path: path });
+        for (var i = 0; i < n; i++) shots.push({ t: now + i * gap, e: e, from: from, path: path, at: at, flight: flight });
         logLine(e);
       }
 
@@ -2134,31 +2147,39 @@
         ctx.fillStyle = color('bg');
         ctx.fillRect(0, 0, W, H);
         ctx.drawImage(land, 0, 0);
-        shots = shots.filter(function (s) { return now - s.t < FLIGHT + FADE; });
+        shots = shots.filter(function (s) { return now - s.t < s.flight + FADE; });
         shots.filter(function (s) { return s.t <= now; }).slice(-MAX_IN_FLIGHT).forEach(function (s) {
           if (!s.heard) { s.heard = true; if (now - lastPew > 120) { lastPew = now; pew(); } }
           var age = now - s.t, c = colors[s.e.category] || color('text');
-          ctx.globalAlpha = Math.max(0, 1 - age / (FLIGHT + FADE));
+          ctx.globalAlpha = Math.max(0, 1 - age / (s.flight + FADE));
           dot(s.from, 3, c);
           if (!s.path || mapStyle === 'squares') {
             ctx.strokeStyle = c;
             ctx.strokeRect(Math.round(s.from[0] - age / 150) + 0.5, Math.round(s.from[1] - age / 150) + 0.5, Math.round(age / 75), Math.round(age / 75));
             return;
           }
-          var head = Math.min(1, age / FLIGHT) * (s.path.length - 1);
-          ctx.globalAlpha = age < FLIGHT ? 0.9 : 0.9 * Math.max(0, 1 - (age - FLIGHT) / FADE);
+          var gone = Math.min(age, s.flight) * SPEED; // pixels flown
+          var head = 1;
+          while (head < s.path.length - 1 && s.at[head] < gone) head++;
+          var tail = head - 1;
+          while (tail > 0 && s.at[tail] > gone - TRAIL) tail--;
+          var p = s.path[head - 1], q = s.path[head];
+          var f = s.at[head] > s.at[head - 1] ? Math.min(1, (gone - s.at[head - 1]) / (s.at[head] - s.at[head - 1])) : 1;
+          // Crossing the date line continues on the other edge, without a line across the map.
+          var tip = Math.abs(q[0] - p[0]) > W / 2 ? q : [p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])];
+          ctx.globalAlpha = age < s.flight ? 0.9 : 0.9 * Math.max(0, 1 - (age - s.flight) / FADE);
           ctx.strokeStyle = c;
           ctx.lineWidth = 1;
           ctx.beginPath();
-          for (var i = Math.max(0, Math.floor(head) - 22); i <= head; i++) {
-            var p = s.path[i], q = s.path[i - 1];
-            // Crossing the date line continues on the other edge, without a line across the map.
-            if (!q || i === Math.max(0, Math.floor(head) - 22) || Math.abs(p[0] - q[0]) > W / 2) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+          ctx.moveTo(s.path[tail][0], s.path[tail][1]);
+          for (var i = tail + 1; i <= head; i++) {
+            var next_ = i === head ? tip : s.path[i];
+            if (Math.abs(next_[0] - s.path[i - 1][0]) > W / 2) ctx.moveTo(next_[0], next_[1]); else ctx.lineTo(next_[0], next_[1]);
           }
           ctx.stroke();
-          if (age < FLIGHT) dot(s.path[Math.floor(head)], 3, color('text'));
+          if (age < s.flight) dot(tip, 3, color('text'));
           else {
-            var r = Math.round((age - FLIGHT) / 60);
+            var r = Math.round((age - s.flight) / 60);
             var end = s.path[s.path.length - 1];
             ctx.strokeRect(Math.round(end[0]) - r + 0.5, Math.round(end[1]) - r + 0.5, 2 * r, 2 * r);
           }
