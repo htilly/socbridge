@@ -7,7 +7,7 @@ import {
   type AuthenticatorTransport,
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import express, { type Request, type Router } from 'express';
+import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import { RequestLimiter } from '../auth/ratelimit.js';
 import { newId, randomToken, safeEqualHex, safeEqualString, sha256Hex } from '../auth/secrets.js';
@@ -32,7 +32,7 @@ const MAX_FLOWS = 1000;
 const STARTS_PER_MINUTE = 30;
 
 type Flow =
-  | { kind: 'register'; challenge: string; expires: number; mode: 'setup' | 'invite' | 'add'; user: PendingUser; inviteId?: string }
+  | { kind: 'register'; challenge: string; expires: number; mode: 'setup' | 'invite' | 'add'; user: PendingUser; inviteId?: string; linked?: boolean }
   /** `reauth`: the signed-in user confirming with a passkey, not a new sign-in. */
   | { kind: 'login'; challenge: string; expires: number; reauth?: string };
 
@@ -155,7 +155,7 @@ export function passkeyRouter(ctx: AppContext): Router {
   const nameTaken = (name: string) =>
     ctx.store.get().users.some((u) => u.name.toLowerCase() === name.toLowerCase());
 
-  const startRegistration = async (pending: PendingUser, mode: 'setup' | 'invite' | 'add', exclude: User['passkeys'], inviteId?: string) => {
+  const startRegistration = async (pending: PendingUser, mode: 'setup' | 'invite' | 'add', exclude: User['passkeys'], { inviteId, linked }: { inviteId?: string; linked?: boolean } = {}) => {
     const options = await generateRegistrationOptions({
       rpName: 'SocBridge',
       timeout: PROMPT_MS,
@@ -169,7 +169,7 @@ export function passkeyRouter(ctx: AppContext): Router {
     });
     if (!phoneSignInAllowed(ctx.store.get())) Object.assign(options, { hints: LOCAL_HINTS });
     const flowId = randomToken(16);
-    addFlow(flowId, { kind: 'register', challenge: options.challenge, expires: Date.now() + FLOW_TTL_MS, mode, user: pending, inviteId });
+    addFlow(flowId, { kind: 'register', challenge: options.challenge, expires: Date.now() + FLOW_TTL_MS, mode, user: pending, inviteId, linked });
     return { flowId, options };
   };
 
@@ -207,14 +207,18 @@ export function passkeyRouter(ctx: AppContext): Router {
       throw new HttpError(403, 'Invite is invalid or has expired');
     }
     if (nameTaken(body.name)) throw new HttpError(409, 'That name is already in use');
-    res.json(await startRegistration(newPending(body.name, invite.role), 'invite', [], invite.id));
+    res.json(await startRegistration(newPending(body.name, invite.role), 'invite', [], { inviteId: invite.id }));
   });
 
   // --- Additional passkey for the signed-in user -------------------------
-  router.post('/add/options', requireFresh(ctx), async (_req, res) => {
+  // A device signed in with a code has no passkey to confirm with; its approver may have allowed it one.
+  const freshOrAllowed = (req: Request, res: Response, next: NextFunction) =>
+    !ctx.sessions.isFresh(req) && ctx.sessions.mayAddPasskey(req) ? next() : requireFresh(ctx)(req, res, next);
+
+  router.post('/add/options', freshOrAllowed, async (req, res) => {
     const user = currentUser(res);
     const pending: PendingUser = { id: user.id, name: user.name, role: user.role, webauthnUserId: user.webauthnUserId, existing: true };
-    res.json(await startRegistration(pending, 'add', user.passkeys));
+    res.json(await startRegistration(pending, 'add', user.passkeys, { linked: !ctx.sessions.isFresh(req) }));
   });
 
   // --- Finish any registration ------------------------------------------
@@ -243,6 +247,8 @@ export function passkeyRouter(ctx: AppContext): Router {
     if (!phoneSignInAllowed(ctx.store.get()) && usedPhone(reg?.authenticatorAttachment, cred.transports ?? reg?.response?.transports ?? [])) {
       throw new HttpError(403, 'Passkeys on a phone (QR code) are turned off on this server. Create the passkey on this device or a security key.');
     }
+    // One permission, one passkey: several ceremonies started on it cannot each add their own.
+    if (flow.linked && !ctx.sessions.takeAddPasskey(req)) throw new HttpError(403, 'This device may no longer add a passkey');
     const now = new Date().toISOString();
     const passkey = {
       id: cred.id,

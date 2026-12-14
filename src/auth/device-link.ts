@@ -28,8 +28,8 @@ export interface LinkApproval {
   userId: string;
   /** The approving session's passkey: removing it ends the linked session too. */
   passkeyId: string;
-  /** The approving session's last passkey check, carried over so the new device can add its own passkey right away. */
-  verifiedAt: number;
+  /** The approver allows the new device to add one passkey of its own. */
+  addPasskey: boolean;
 }
 
 interface Link {

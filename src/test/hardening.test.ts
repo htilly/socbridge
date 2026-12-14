@@ -179,7 +179,7 @@ test('sign-in with a code: one answer per code, expiry, refusal and typing slack
   assert.equal(links.find('ABCD'), null);
   assert.equal(links.poll('not-the-secret').status, 'expired', 'the code alone cannot collect the session');
 
-  const approval = { userId: 'u1', passkeyId: 'k1', verifiedAt: 123 };
+  const approval = { userId: 'u1', passkeyId: 'k1', addPasskey: false };
   assert.equal(links.approve(a.code, approval), true);
   assert.equal(links.approve(a.code, approval), false, 'only a pending code can be answered');
   assert.equal(links.find(a.code), null);
@@ -211,20 +211,35 @@ test('sign-in with a code: one answer per code, expiry, refusal and typing slack
   assert.equal(describeUserAgent(''), 'A browser');
 });
 
-test('sessions: a session opened with a code keeps the approver\'s passkey check, never a newer one', () => {
+test('sessions: a session opened with a code is never passkey-checked and may add at most one passkey', () => {
   const m = new SessionManager();
-  const open = (verifiedAt?: number) => {
+  const open = (make: (res: Response) => void) => {
     let sid = '';
-    m.create({ cookie: (_n: string, v: string) => { sid = v; } } as unknown as Response, 'u1', 'k1', verifiedAt);
+    make({ cookie: (_n: string, v: string) => { sid = v; } } as unknown as Response);
     return { headers: { cookie: `${SESSION_COOKIE}=${sid}` } } as Request;
   };
-  const approver = open();
-  const info = m.current(approver)!;
-  assert.deepEqual([info.userId, info.passkeyId], ['u1', 'k1']);
-  const linked = open(info.verifiedAt);
-  assert.equal(m.isFresh(linked), true);
-  assert.equal(m.isFresh(open(Date.now() - 16 * 60_000)), false, 'an old check is not refreshed by linking');
-  assert.ok(m.current(open(Date.now() + 60 * 60_000))!.verifiedAt <= Date.now(), 'a check cannot lie in the future');
+  const approver = open((res) => m.create(res, 'u1', 'k1'));
+  assert.equal(m.isFresh(approver), true);
+  assert.equal(m.mayAddPasskey(approver), false);
+
+  const linked = open((res) => m.createLinked(res, 'u1', 'k1', false));
+  assert.equal(m.isFresh(linked), false);
+  assert.equal(m.takeAddPasskey(linked), false);
+
+  const allowed = open((res) => m.createLinked(res, 'u1', 'k1', true));
+  assert.equal(m.isFresh(allowed), false);
+  assert.equal(m.takeAddPasskey(allowed), true);
+  assert.equal(m.takeAddPasskey(allowed), false, 'the permission is used up');
+
+  const late = open((res) => m.createLinked(res, 'u1', 'k1', true));
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 10 * 60_000 + 1;
+    assert.equal(m.mayAddPasskey(late), false, 'the permission expires');
+  } finally {
+    Date.now = now;
+  }
+
   m.destroyForPasskey('u1', 'k1');
   assert.equal(m.resolve(linked), null, 'removing the approver\'s passkey ends the linked session');
 });
