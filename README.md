@@ -98,7 +98,7 @@ Unpack it as `geoip.mmdb` in the data directory, or point `GEOIP_DB` at it,
 readable by uid 1000. It is read into memory (60–130 MB), addresses never leave
 the server, and a replaced file is picked up within a minute. Every block is a shot and
 a point. Graylog sums them per source and time slot (an hour, six hours in the
-7-day replay, a minute live), so they are spread over their slot; only the 150
+7-day replay, a minute live), so a source shoots them as one quick cluster; only the 150
 busiest sources per layer are shown.
 
 ![Pew pew map: missiles on a retro world map with heat per country](docs/screenshots/pew-pew-map.png)
