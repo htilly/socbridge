@@ -96,9 +96,10 @@ The GeoIP file is a city database in MaxMind format, such as
 [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) or GeoLite2-City.
 Unpack it as `geoip.mmdb` in the data directory, or point `GEOIP_DB` at it,
 readable by uid 1000. It is read into memory (60–130 MB), addresses never leave
-the server, and a replaced file is picked up within a minute. Blocks are summed
-per source and time slot (an hour, six hours in the 7-day replay, a minute
-live), for the 150 busiest sources per layer.
+the server, and a replaced file is picked up within a minute. Every block is a shot and
+a point. Graylog sums them per source and time slot (an hour, six hours in the
+7-day replay, a minute live), so they are spread over their slot; only the 150
+busiest sources per layer are shown.
 
 ![Pew pew map: missiles on a retro world map with heat per country](docs/screenshots/pew-pew-map.png)
 
