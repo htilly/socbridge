@@ -1817,6 +1817,7 @@
     var W = 720, H = 290, TOP = 85; // latitudes 85 N to 60 S
     var REPLAY_MS = { '24h': 120000, '7d': 300000 };
     var FLIGHT = 1100, FADE = 900;
+    var MAX_IN_FLIGHT = 1000; // more than this cannot be told apart, and drawing them would stall the page
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var css = getComputedStyle(document.documentElement);
     function color(name) { return css.getPropertyValue('--crt-' + name).trim(); }
@@ -2087,7 +2088,6 @@
 
       /** Adds an attack to scores and heat, or takes one out that is older than the live window. */
       function count(e, n) {
-        if (e.repeat) return;
         var place = e.country || 'Unknown', area = areaOf(e);
         hits += n;
         scores[place] = (scores[place] || 0) + n;
@@ -2101,7 +2101,7 @@
         count(e, 1);
         counted.push(e);
         shots.push({ t: now, e: e, from: px(e.lon, e.lat), path: target ? greatCircle(e, target) : null });
-        logLine(e);
+        if (!e.silent) logLine(e);
         if (now - lastPew > 120) { lastPew = now; pew(); }
       }
 
@@ -2129,7 +2129,7 @@
         ctx.fillStyle = color('bg');
         ctx.fillRect(0, 0, W, H);
         ctx.drawImage(land, 0, 0);
-        shots = shots.filter(function (s) { return now - s.t < FLIGHT + FADE; });
+        shots = shots.filter(function (s) { return now - s.t < FLIGHT + FADE; }).slice(-MAX_IN_FLIGHT);
         shots.forEach(function (s) {
           var age = now - s.t, c = colors[s.e.category] || color('text');
           ctx.globalAlpha = Math.max(0, 1 - age / (FLIGHT + FADE));
@@ -2175,9 +2175,9 @@
           while (next < queue.length && queue[next].at <= sim) fire(queue[next++], now);
           if (fired !== next) board();
           if (live) {
-            var expired = false;
-            while (counted.length && counted[0].seenAt < sim - windowMs) { count(counted.shift(), -1); expired = true; }
-            if (expired) board();
+            var expired = 0;
+            while (expired < counted.length && counted[expired].seenAt < sim - windowMs) count(counted[expired++], -1);
+            if (expired) { counted.splice(0, expired); board(); }
           } else if (sim >= simTo) { sim = simFrom; next = first; hits = 0; scores = {}; heat = {}; heatChanged = true; counted = []; board(); }
         }
         if (heatChanged && now - heatDrawn > 250) {
@@ -2198,9 +2198,9 @@
         d.events.forEach(function (e) { if (!seen[e.id]) { seen[e.id] = true; e.seenAt = e.at; queue.push(e); } });
       }
 
-      // Network edge: one shot per source and time slot, counted once an hour however often the source tries.
+      // Network edge: one shot and one point per block. Graylog gives a sum per source and time slot.
       var layers = MAP_LAYERS.map(function (l) { return l[0]; }).filter(function (id) { return mapLayers[id]; });
-      var edgeFrom = null, hours = {};
+      var edgeFrom = null;
       function fetchEdge(since) {
         if (!edgeReady || !layers.length) return Promise.resolve(null);
         return api('GET', '/findings/edge-map?layers=' + layers.join(',') + '&since=' + encodeURIComponent(new Date(since).toISOString()));
@@ -2214,7 +2214,7 @@
         var failed = d.categories.filter(function (c) { return c.error; });
         put(edgeMessages, failed.map(function (c) { return notice('error', c.title + ' ' + c.error + '.'); }));
         if (edgeFrom === null) {
-          put(edgeNote, 'Port scans, IPS and firewall blocks come from Graylog and were stopped at the edge. Each shot sums one source over a time slot, so the exact moment is approximate; scores count a source once per slot. At most ' + d.sources_limit + ' sources per layer. ',
+          put(edgeNote, 'Port scans, IPS and firewall blocks come from Graylog and were stopped at the edge. Every block is a shot and a point. Graylog sums them per source and time slot, so the exact moment of each is approximate. At most ' + d.sources_limit + ' sources per layer. ',
             d.without_location ? d.without_location + ' sources without a position are left out. ' : '',
             /^DBIP/i.test(d.geoip) ? h('a', { href: 'https://db-ip.com', rel: 'noreferrer' }, 'IP Geolocation by DB-IP') : /^GeoLite2/i.test(d.geoip) ? ['Uses GeoLite2 data by ', h('a', { href: 'https://www.maxmind.com', rel: 'noreferrer' }, 'MaxMind')] : null);
         }
@@ -2223,11 +2223,13 @@
         d.events.forEach(function (e) {
           if (seen[e.id]) return;
           seen[e.id] = true;
-          var hour = e.category + ':' + e.ip + ':' + Math.floor(e.at / 3600000);
-          e.repeat = !!hours[hour];
-          hours[hour] = true;
-          e.seenAt = e.at;
-          queue.push(e);
+          // The id ends with the start of the slot: spread the blocks evenly over it.
+          var from = Number(e.id.slice(e.id.lastIndexOf(':') + 1));
+          var span = Math.min(from + d.step_seconds * 1000, edgeFrom) - from;
+          for (var i = 0; i < e.n; i++) {
+            var at = from + (e.at - from + i * span / e.n) % span;
+            queue.push(Object.assign({}, e, { at: at, seenAt: at, silent: i > 0 }));
+          }
         });
         if (homeless !== 'all' && d.events.some(function (e) { return !targetOf(e); })) { homeless = 'some'; renderHint(); }
       }
@@ -2305,7 +2307,7 @@
         if (live) {
           // Heat and scores start from the last 24 hours; only new attacks are shot.
           queue.forEach(function (e) { count(e, 1); counted.push(e); });
-          queue.slice(-8).forEach(logLine);
+          queue.filter(function (e) { return !e.silent; }).slice(-8).forEach(logLine);
           next = queue.length;
           board();
           setTimeout(poll, 0);
