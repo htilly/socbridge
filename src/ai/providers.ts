@@ -3,6 +3,7 @@ import { fetch } from 'undici';
 import { forbiddenUrl, guardedAgent, readCapped } from '../backends/http.js';
 import type { AiProvider, ServerAi } from '../config/schema.js';
 import type { ChatTool, ToolOutcome } from './tools.js';
+import { trimTrailingSlashes } from '../util/url.js';
 
 /** One turn of the visible conversation. Tool traffic stays on the server. */
 export interface ChatTurn {
@@ -49,7 +50,7 @@ export const DEFAULT_BASE_URLS: Record<AiProvider, string> = {
 
 /** The base URL a provider's requests go to: the given one, or the provider's default. */
 export function effectiveBaseUrl(provider: AiProvider, baseUrl: string | undefined): string {
-  return (baseUrl?.trim() || DEFAULT_BASE_URLS[provider]).replace(/\/+$/, '');
+  return trimTrailingSlashes(baseUrl?.trim() || DEFAULT_BASE_URLS[provider]);
 }
 
 /**
@@ -78,7 +79,7 @@ export function resolveAi(s: ServerAi | undefined): ResolvedAi {
   const model = s.model.trim() || DEFAULT_MODELS[s.provider];
   if (!model) throw new AiConfigError('No model is set for this provider.');
   const apiKey = s.keys[s.provider];
-  const baseUrl = (s.baseUrl?.trim() || DEFAULT_BASE_URLS[s.provider]).replace(/\/+$/, '');
+  const baseUrl = trimTrailingSlashes(s.baseUrl?.trim() || DEFAULT_BASE_URLS[s.provider]);
   if (s.provider !== 'local' && !apiKey) throw new AiConfigError('No API key is stored for this provider.');
   if (s.provider !== 'anthropic' && !baseUrl) throw new AiConfigError('No base URL is set for the local model server.');
   if (apiKey && !storedKeyMayGoTo(s, s.provider, s.baseUrl)) {
