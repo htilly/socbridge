@@ -11,6 +11,7 @@ import { SOURCE_URL, VERSION } from '../version.js';
 import { auditEvent } from './audit-event.js';
 import { phoneSignInAllowed } from './passkeys.js';
 import { currentUser, HttpError, requireAdmin, requireFresh, requireUser, type AppContext } from './context.js';
+import { trimTrailingSlashes } from '../util/url.js';
 
 const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_TOKENS_PER_USER = 25;
@@ -61,7 +62,7 @@ export function scopeOptions(cfg: Readonly<Config>, user: User) {
 
 const backendValues = z.record(z.string(), z.union([z.string(), z.boolean(), z.number()]));
 
-const normUrl = (v: unknown) => (typeof v === 'string' ? v.trim().replace(/\/+$/, '') : '');
+const normUrl = (v: unknown) => (typeof v === 'string' ? trimTrailingSlashes(v.trim()) : '');
 const normPem = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, '') : '');
 /** Leading lower-case word of a field key: `manager` for managerUrl / managerPassword. */
 const keyWord = (k: string) => /^[a-z]+/.exec(k)?.[0] ?? k;
