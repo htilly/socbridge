@@ -13,6 +13,8 @@ const MAX_STEPS = 12;
 const QUESTIONS_PER_DAY = 200;
 const MAX_TURNS = 60;
 const MAX_TURN_CHARS = 20_000;
+/** A whole answer, every model call and tool call included. A question that runs longer has gone astray. */
+const CHAT_DEADLINE_MS = 90_000;
 
 const SYSTEM_PROMPT = [
   'You are the security assistant built into SocBridge, a gateway to a security tooling stack (Wazuh, DefectDojo, Trivy, Graylog, threat intel).',
@@ -79,9 +81,12 @@ function bareBaseUrl(v: string): string {
 
 export function chatRouter(ctx: AppContext): Router {
   const r = express.Router();
-  /** One running chat per user: requests cost money and hold backend connections. */
+  /**
+   * One running chat per user: requests cost money and hold backend connections. A new question stops the
+   * previous one, which may have been left behind by a closed tab or a phone that put the browser to sleep.
+   */
   const questions = new RequestLimiter(QUESTIONS_PER_DAY, 24 * 60 * 60 * 1000);
-  const running = new Set<string>();
+  const running = new Map<string, AbortController>();
 
   // --- Settings (admin) -----------------------------------------------------
   r.get('/ai/settings', requireAdmin, (_req, res) => {
@@ -214,14 +219,15 @@ export function chatRouter(ctx: AppContext): Router {
     } catch (err) {
       throw new HttpError(409, errMessage(err));
     }
-    if (running.has(me.id)) throw new HttpError(429, 'A previous question is still being answered.');
     if (!questions.take(me.id)) throw new HttpError(429, `You have asked ${QUESTIONS_PER_DAY} questions today, the limit for one account.`);
-    running.add(me.id);
     await auditEvent(ctx, { by: me, action: 'assistant.ask', text: 'Assistant question', access: 'read', details: { provider: ai.provider, model: ai.model, webAccess: ai.webAccess } });
-
     const abort = new AbortController();
+    running.get(me.id)?.abort('replaced');
+    running.set(me.id, abort);
+    const deadline = setTimeout(() => abort.abort('deadline'), CHAT_DEADLINE_MS);
+
     res.on('close', () => {
-      if (!res.writableEnded) abort.abort();
+      if (!res.writableEnded) abort.abort('closed');
     });
     res.status(200);
     res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
@@ -242,20 +248,24 @@ export function chatRouter(ctx: AppContext): Router {
         system: ai.webAccess ? `${SYSTEM_PROMPT}\n${WEB_PROMPT}` : SYSTEM_PROMPT,
         history: body.messages.filter((m) => m.text.trim()),
         tools: await b.list(),
-        callTool: (name, input) => b.call(name, input),
+        callTool: (name, input) => b.call(name, input, abort.signal),
         emit,
         signal: abort.signal,
         maxSteps: MAX_STEPS,
       });
     } catch (err) {
-      if (!abort.signal.aborted) {
+      const why: unknown = abort.signal.aborted ? abort.signal.reason : undefined;
+      if (why === 'deadline') emit({ type: 'error', message: `No answer within ${CHAT_DEADLINE_MS / 1000} seconds, so the question was stopped. Try a narrower question.` });
+      else if (why === 'replaced') emit({ type: 'error', message: 'Stopped: a newer question took its place.' });
+      else if (!abort.signal.aborted) {
         log.warn('Chat failed', { user: me.name, provider: ai.provider, error: errMessage(err) });
         emit({ type: 'error', message: aiErrorMessage(err) });
       }
     } finally {
-      running.delete(me.id);
+      clearTimeout(deadline);
+      if (running.get(me.id) === abort) running.delete(me.id);
       await bridge?.close().catch(() => undefined);
-      log.info('Chat answered', { user: me.name, provider: ai.provider, model: ai.model, tools: toolsUsed, ms: Date.now() - started, aborted: abort.signal.aborted });
+      log.info('Chat answered', { user: me.name, provider: ai.provider, model: ai.model, tools: toolsUsed, ms: Date.now() - started, aborted: abort.signal.aborted ? String(abort.signal.reason) : false });
       res.end();
     }
   });

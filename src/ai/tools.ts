@@ -55,9 +55,10 @@ export class ToolBridge {
     });
   }
 
-  async call(name: string, args: Record<string, unknown>): Promise<ToolOutcome> {
+  /** `signal` stops waiting for the tool when the question is stopped; the backend request ends on its own timeout. */
+  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutcome> {
     try {
-      const r = await this.client.callTool({ name, arguments: args });
+      const r = await this.client.callTool({ name, arguments: args }, undefined, { signal });
       const parts = (r.content as { type: string; text?: string }[] | undefined) ?? [];
       const text = parts.map((p) => (p.type === 'text' ? (p.text ?? '') : `[${p.type} content omitted]`)).join('\n');
       return { text: text || '(empty result)', isError: r.isError === true };
