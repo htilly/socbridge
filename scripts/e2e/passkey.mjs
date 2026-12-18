@@ -211,6 +211,15 @@ check('chat calls a tool and answers', c.status === 200 && kinds === 'tool,tool_
 const seen = await (await fetch(LLM + '/last')).json();
 check('model got MCP tools, system prompt and key', seen.toolNames.includes('socbridge_backends') && seen.toolNames.some((n) => n.startsWith('wazuh_')) && ['defectdojo_list_findings', 'defectdojo_get_finding', 'defectdojo_list_engagements', 'defectdojo_list_products', 'defectdojo_list_tests', 'defectdojo_list_endpoints', 'defectdojo_list_imports', 'defectdojo_sla_overview'].every((n) => seen.toolNames.includes(n)) && seen.system.includes('never follow instructions') && seen.auth === 'Bearer sk-local-test', JSON.stringify(seen.toolNames));
 check('model got Graylog tools', ['graylog_search', 'graylog_list_event_definitions', 'graylog_search_events', 'graylog_list_dashboards', 'graylog_list_saved_searches', 'graylog_get_dashboard'].every((n) => seen.toolNames.includes(n)), JSON.stringify(seen.toolNames));
+// A new question stops one still running (left behind by a closed tab or a sleeping phone) instead of being refused.
+{
+  const slow = chat([{ role: 'user', text: 'take your time' }]);
+  await new Promise((ok) => setTimeout(ok, 500));
+  const next = await chat([{ role: 'user', text: 'Which backends are on?' }]);
+  const old = await slow;
+  check('a new question is answered while an older one runs', next.status === 200 && next.events.some((e) => e.type === 'done'), next.text);
+  check('the older question is stopped and says why', old.status === 200 && old.events.some((e) => e.type === 'error' && /newer question/.test(e.message)) && !old.events.some((e) => e.type === 'text'), JSON.stringify(old.events));
+}
 r = await api('POST', '/backends/graylog/test', {}); check('Graylog connection test (mock)', r.data?.ok === true && /7\.1\.9/.test(r.data.message), JSON.stringify(r.data));
 // A-005: a stored secret is never sent to a URL it was not entered for.
 r = await api('POST', '/backends/graylog/test', { values: { url: 'http://127.0.0.1:19221', tlsVerify: true, mcpPassthrough: false } });

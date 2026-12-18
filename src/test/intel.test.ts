@@ -332,8 +332,9 @@ test('KEV recent and lookup tools', async () => {
   const rt = new IntelFeeds(cfg, fakeFetcher().fetcher);
   const ctx = ctxWith({ trivy: new TrivyReports(dir) });
   const recent = text(await tool('intel_kev_recent').run(rt, { days: 30, affecting_only: false, limit: 50, refresh: false }, ctx));
-  // 2026-11-18 is within 30 days of now only if the test runs near that date; compute from the data instead.
-  const inWindow = Date.now() - Date.parse('2026-11-18') <= 30 * 86_400_000;
+  // 2026-11-18 is within 30 days of now only if the test runs near that date. The tool compares whole days
+  // (dateAdded >= the date 30 days ago), so the test does too: on the 30th day it is still in.
+  const inWindow = '2026-11-18' >= new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
   assert.equal(recent.added, inWindow ? 1 : 0);
   if (inWindow) {
     assert.equal(recent.entries[0].cve, 'CVE-2024-3094');

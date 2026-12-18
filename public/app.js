@@ -3144,9 +3144,11 @@
       render();
       window.scrollTo(0, document.documentElement.scrollHeight);
       controller = new AbortController();
+      var heard = false; // the server took the question: from here on it stays in the conversation
       var history = state.chat.slice(0, -1).filter(function (t) { return t.text; }).map(function (t) { return { role: t.role, text: t.text }; });
 
       function onEvent(e) {
+        heard = true;
         var last = reply.parts[reply.parts.length - 1];
         if (e.type === 'text') {
           reply.text += (reply.text ? '\n\n' : '') + e.text;
@@ -3165,6 +3167,9 @@
         render();
       }
 
+      // Leaving the page stops the question, so it does not run on unseen (and hold up the next one).
+      function leave() { if (controller) controller.abort(); }
+      window.addEventListener('hashchange', leave);
       fetch('/api/chat', {
         method: 'POST',
         credentials: 'same-origin',
@@ -3172,6 +3177,7 @@
         body: JSON.stringify({ messages: history }),
         signal: controller.signal,
       }).then(function (res) {
+        heard = res.ok;
         if (!res.ok) {
           return res.text().then(function (t) {
             var msg = 'HTTP ' + res.status;
@@ -3198,9 +3204,19 @@
         return pump();
       }).catch(function (e) {
         if (e.name === 'AbortError') reply.notice = 'Stopped.';
-        else reply.notice = 'Error: ' + (e.message || String(e));
+        else if (!heard) {
+          // Never answered (refused, offline): take the question back into the box rather than leave it
+          // in the conversation, where trying again would send it twice.
+          var at = state.chat.indexOf(reply);
+          if (at > 0) state.chat.splice(at - 1, 2);
+          if (!input.value.trim()) input.value = text;
+          put(err, notice('error', e.message || String(e)));
+          reply = null;
+        } else reply.notice = 'Error: ' + (e.message || String(e));
       }).finally(function () {
         controller = null;
+        window.removeEventListener('hashchange', leave);
+        if (!reply) { setRunning(false); render(); grow(); input.focus(); return; }
         // Tools still marked running when the stream ended never reported back.
         reply.parts.forEach(function (p) {
           if (p.kind === 'tools') p.items.forEach(function (t) { if (t.state === 'running') { t.state = 'error'; t.ended = Date.now(); } });

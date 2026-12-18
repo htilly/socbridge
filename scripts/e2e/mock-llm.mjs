@@ -47,6 +47,10 @@ http.createServer((req, res) => {
     last.toolNames = (body.tools ?? []).map((t) => t.function.name);
     last.system = body.messages[0]?.role === 'system' ? body.messages[0].content : '';
     const tool = [...body.messages].reverse().find((m) => m.role === 'tool');
+    // A question that takes a while, to be overtaken by the next one.
+    if (body.messages.some((m) => m.role === 'user' && String(m.content).includes('take your time'))) {
+      return setTimeout(() => send(200, { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Finally.' } }] }), 4000);
+    }
     if (!tool) {
       return send(200, { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'socbridge_backends', arguments: '{}' } }] } }] });
     }
