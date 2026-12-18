@@ -14,13 +14,17 @@ const IDLE_MS = 2 * 60 * 60 * 1000;
 const ABSOLUTE_MS = 12 * 60 * 60 * 1000;
 /** How long a passkey check counts as recent for sensitive changes. */
 const FRESH_MS = 15 * 60 * 1000;
+/** How long a device signed in with a code may add its passkey, when the approver allowed it. */
+const ENROL_MS = 10 * 60 * 1000;
 
 interface Session {
   userId: string;
   /** The passkey it was opened with; removing that passkey ends the session. */
   passkeyId: string;
-  /** Last passkey check. */
+  /** Last passkey check; 0 when the device never made one. */
   verifiedAt: number;
+  /** Until when this session may add one passkey without a check; 0 when it may not. */
+  enrolUntil: number;
   createdAt: number;
   lastSeen: number;
 }
@@ -32,11 +36,23 @@ export class SessionManager {
     setInterval(() => this.sweep(), 10 * 60 * 1000).unref();
   }
 
-  /** `verifiedAt`: when the passkey was last checked; defaults to now (the passkey was just used). */
-  create(res: Response, userId: string, passkeyId: string, verifiedAt?: number): void {
+  /** A session whose passkey was just used. */
+  create(res: Response, userId: string, passkeyId: string): void {
+    this.open(res, { userId, passkeyId, verifiedAt: Date.now(), enrolUntil: 0 });
+  }
+
+  /**
+   * A session for a device signed in with a code. Its holder used no passkey, so it never counts as recently
+   * checked: the approver may only let it add one passkey of its own.
+   */
+  createLinked(res: Response, userId: string, passkeyId: string, mayAddPasskey: boolean): void {
+    this.open(res, { userId, passkeyId, verifiedAt: 0, enrolUntil: mayAddPasskey ? Date.now() + ENROL_MS : 0 });
+  }
+
+  private open(res: Response, session: Omit<Session, 'createdAt' | 'lastSeen'>): void {
     const sid = randomToken(32);
     const now = Date.now();
-    this.sessions.set(sha256Hex(sid), { userId, passkeyId, verifiedAt: Math.min(verifiedAt ?? now, now), createdAt: now, lastSeen: now });
+    this.sessions.set(sha256Hex(sid), { ...session, createdAt: now, lastSeen: now });
     res.cookie(SESSION_COOKIE, sid, {
       httpOnly: true,
       secure: true,
@@ -67,10 +83,22 @@ export class SessionManager {
     return sid ? this.sessions.get(sha256Hex(sid)) : undefined;
   }
 
-  /** The passkey and last check of the caller's session, for handing on to a device it signs in. */
-  current(req: Request): { userId: string; passkeyId: string; verifiedAt: number } | null {
+  /** The passkey of the caller's session, for handing on to a device it signs in. */
+  current(req: Request): { userId: string; passkeyId: string } | null {
     const s = this.find(req);
-    return s ? { userId: s.userId, passkeyId: s.passkeyId, verifiedAt: s.verifiedAt } : null;
+    return s ? { userId: s.userId, passkeyId: s.passkeyId } : null;
+  }
+
+  mayAddPasskey(req: Request): boolean {
+    const s = this.find(req);
+    return !!s && s.enrolUntil > Date.now();
+  }
+
+  /** Uses up the permission to add a passkey; false when there is none left. */
+  takeAddPasskey(req: Request): boolean {
+    if (!this.mayAddPasskey(req)) return false;
+    this.find(req)!.enrolUntil = 0;
+    return true;
   }
 
   isFresh(req: Request): boolean {
