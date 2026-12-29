@@ -3486,8 +3486,9 @@
         var approve = h('button', { class: 'primary' }, 'Approve and sign in');
         var deny = h('button', { class: 'danger' }, 'Refuse');
         var msg = h('div');
+        var addPasskey = h('input', { type: 'checkbox' });
         approve.addEventListener('click', function () {
-          busy(approve, api('POST', '/auth/link/approve', { code: d.code }).then(function () {
+          busy(approve, api('POST', '/auth/link/approve', { code: d.code, addPasskey: addPasskey.checked }).then(function () {
             input.value = '';
             put(out, notice('success', 'Approved. ' + d.device + ' signs in within a few seconds.'));
           }), msg);
@@ -3505,6 +3506,7 @@
             h('tr', null, h('th', null, 'Address'), h('td', null, d.ip + (d.sameAddress ? ' (same as this device)' : ''))),
             h('tr', null, h('th', null, 'Asked'), h('td', null, fmt(d.createdAt))))),
           notice('warning', 'Approve only a code you read on a device in front of you. Anyone who gets you to approve their code is signed in as you.'),
+          h('label', { class: 'inline' }, addPasskey, 'Also let it add its own passkey (only if the device is yours)'),
           h('div', { class: 'row' }, approve, deny), msg));
       }), out);
     }
@@ -3512,7 +3514,7 @@
     return h('div', { class: 'panel', id: 'link' },
       h('h2', null, 'Sign in another device'),
       h('p', { class: 'muted small' }, 'On a device without a passkey, choose “Sign in with a code from another device” and type the code it shows here. ' +
-        'Afterwards, add a passkey on that device so it can sign in by itself.'),
+        'So that it can sign in by itself later, tick the box when you approve and add a passkey on it within 10 minutes.'),
       h('div', { class: 'row' }, input, check), out);
   }
 

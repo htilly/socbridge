@@ -122,8 +122,34 @@ check('other sessions: none to end', r.status === 200 && r.data.ended === 0);
   p = await dev('/auth/link/poll', { pollToken: s.data.pollToken });
   check('code sign-in: a refused code tells the waiting device', r.status === 200 && p.data.status === 'denied' && devCookie === '', JSON.stringify(p.data));
   devCookie = before;
+  r = await dev('/auth/add/options', {});
+  check('code sign-in: the linked session is not passkey-checked and cannot add a passkey', r.status === 403 && r.data.code === 'reauth', JSON.stringify(r.data));
+  r = await dev('/invites', { role: 'admin' });
+  check('code sign-in: the linked session cannot create invites', r.status === 403 && r.data.code === 'reauth', JSON.stringify(r.data));
   r = await api('DELETE', '/sessions/others');
   check('code sign-in: the linked session is one of the account\'s sessions', r.status === 200 && r.data.ended === 1 && (await dev('/me')).data.user === null, JSON.stringify(r.data));
+
+  // Approved with "let it add its own passkey": one passkey and nothing else.
+  devCookie = '';
+  s = await dev('/auth/link/start', {});
+  await api('POST', '/auth/link/approve', { code: s.data.code, addPasskey: true });
+  await dev('/auth/link/poll', { pollToken: s.data.pollToken });
+  r = await dev('/invites', { role: 'admin' });
+  check('code sign-in with passkey allowed: still no invites', r.status === 403, JSON.stringify(r.data));
+  const first = await dev('/auth/add/options', {});
+  const second = await dev('/auth/add/options', {});
+  check('code sign-in with passkey allowed: may start adding one', first.status === 200 && second.status === 200, JSON.stringify(first.data));
+  const mine = cred;
+  const added = await create(first.data.options);
+  r = await dev('/auth/register/verify', { flowId: first.data.flowId, response: added, label: 'Linked device' });
+  check('code sign-in with passkey allowed: passkey added', r.status === 200, r.data.error ?? '');
+  r = await dev('/auth/register/verify', { flowId: second.data.flowId, response: await create(second.data.options), label: 'Second' });
+  check('code sign-in with passkey allowed: only one, also with two ceremonies open', r.status === 403, JSON.stringify(r.data));
+  r = await dev('/auth/add/options', {});
+  check('code sign-in with passkey allowed: the permission is used up', r.status === 403, JSON.stringify(r.data));
+  cred = mine;
+  await api('DELETE', '/passkeys/' + added.id);
+  await api('DELETE', '/sessions/others');
 }
 const health = await (await fetch(BASE + '/health')).json();
 check('/health names no version or build', JSON.stringify(health) === '{"status":"ok"}');

@@ -18,6 +18,7 @@ const STARTS_PER_MINUTE = 10;
 const CHECKS_PER_MINUTE = 20;
 
 const CodeBody = z.object({ code: z.string().min(1).max(32) });
+const ApproveBody = z.object({ addPasskey: z.boolean().optional() });
 const PollBody = z.object({ pollToken: z.string().min(16).max(128) });
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -75,7 +76,7 @@ export function deviceLinkRouter(ctx: AppContext, links = new DeviceLinks()): Ro
       res.json({ status: 'denied' });
       return;
     }
-    ctx.sessions.create(res, user.id, passkey.id, r.approval.verifiedAt);
+    ctx.sessions.createLinked(res, user.id, passkey.id, r.approval.addPasskey);
     await auditEvent(ctx, {
       by: user,
       action: 'auth.sign_in',
@@ -108,16 +109,17 @@ export function deviceLinkRouter(ctx: AppContext, links = new DeviceLinks()): Ro
   router.post('/approve', requireFresh(ctx), async (req, res) => {
     const user = currentUser(res);
     const link = lookup(req, user);
+    const addPasskey = parse(ApproveBody, req.body).addPasskey === true;
     const session = ctx.sessions.current(req);
     if (!session || session.userId !== user.id) throw new HttpError(401, 'Not signed in');
-    if (!links.approve(link.code, { userId: user.id, passkeyId: session.passkeyId, verifiedAt: session.verifiedAt })) {
+    if (!links.approve(link.code, { userId: user.id, passkeyId: session.passkeyId, addPasskey })) {
       throw new HttpError(404, 'The code expired; get a new one on the other device.');
     }
     await auditEvent(ctx, {
       by: user,
       action: 'auth.link.approve',
       text: 'Sign-in on another device approved',
-      details: { ip: req.ip, device: describeUserAgent(link.requester.userAgent), deviceIp: link.requester.ip },
+      details: { ip: req.ip, device: describeUserAgent(link.requester.userAgent), deviceIp: link.requester.ip, addPasskey },
     });
     res.json({ ok: true });
   });

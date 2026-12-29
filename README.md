@@ -163,7 +163,10 @@ busiest sources per layer are shown.
   (`/#/link`, or Passkeys → *Sign in another device*). That device shows which
   browser and address asked, and approves with a passkey check; the code is
   valid for five minutes and only the waiting browser can collect the session.
-  The new session ends with the approving passkey if that is removed. Roles: `admin`
+  The new session does not count as passkey-checked: it cannot create tokens,
+  invites or other lasting access. The approver can tick a box to let it add one
+  passkey of its own within 10 minutes. The new session ends with the approving
+  passkey if that is removed. Roles: `admin`
   (users, invites, backend settings) and `user` (own tokens and passkeys).
   The first admin enrols with a one-time setup token; later users enrol via
   single-use invite links that expire after 24 hours.
